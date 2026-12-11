@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -324,6 +325,79 @@ func TestCoreChartPaletteTuningRoundTripAndReset(t *testing.T) {
 	_, _, err := service.Put(context.Background(), userID, NamespaceCore, "op-3", rawFields(t, map[string]any{"chartPaletteLight": map[string]any{"saturation": 1, "brightness": 2}}))
 	if !errors.Is(err, ErrInvalidSettingPayload) {
 		t.Fatalf("Put() error = %v, want ErrInvalidSettingPayload for an unknown tuning field", err)
+	}
+}
+
+// language, dateFormat and timeFormat accept only their listed values; a rejected value must leave
+// the stored one in place.
+func TestCoreEnumFieldsDefaultAndValidate(t *testing.T) {
+	db := openSettingsTestDB(t)
+	service := newTestService(db)
+	userID := insertSettingsTestUser(t, db, "alice", false)
+
+	getField := func(field string) string {
+		t.Helper()
+		raw, err := service.Get(context.Background(), userID, NamespaceCore)
+		if err != nil {
+			t.Fatalf("Get() error = %v", err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		value, _ := fields[field].(string)
+		return value
+	}
+
+	fields := []struct {
+		field     string
+		want      string // default
+		baseline  string // stored before each case
+		valid     []string
+		forbidden []any
+	}{
+		{field: "language", want: "auto", baseline: "ru", valid: []string{"en", "auto"}, forbidden: []any{"de", "", 1, nil}},
+		{field: "dateFormat", want: "dmy", baseline: "ymd", valid: []string{"mdy", "dmy"}, forbidden: []any{"dd.mm.yyyy", "", 1, nil}},
+		{field: "timeFormat", want: "24h", baseline: "12h", valid: []string{"24h"}, forbidden: []any{"24", "", true, nil}},
+	}
+	for _, f := range fields {
+		if value := getField(f.field); value != f.want {
+			t.Fatalf("default %s = %q, want %q", f.field, value, f.want)
+		}
+
+		put := func(t *testing.T, operationID string, value any) error {
+			t.Helper()
+			_, _, err := service.Put(context.Background(), userID, NamespaceCore, operationID, rawFields(t, map[string]any{f.field: value}))
+			return err
+		}
+
+		for _, value := range f.valid {
+			t.Run(f.field+" accepts "+value, func(t *testing.T) {
+				if err := put(t, "op-baseline-"+f.field+"-"+value, f.baseline); err != nil {
+					t.Fatalf("Put(%q) error = %v", f.baseline, err)
+				}
+				if err := put(t, "op-"+f.field+"-"+value, value); err != nil {
+					t.Fatalf("Put(%q) error = %v", value, err)
+				}
+				if got := getField(f.field); got != value {
+					t.Fatalf("%s = %q, want %q", f.field, got, value)
+				}
+			})
+		}
+
+		for i, value := range f.forbidden {
+			t.Run(fmt.Sprintf("%s rejects %v", f.field, value), func(t *testing.T) {
+				if err := put(t, fmt.Sprintf("op-baseline-%s-bad-%d", f.field, i), f.baseline); err != nil {
+					t.Fatalf("Put(%q) error = %v", f.baseline, err)
+				}
+				if err := put(t, fmt.Sprintf("op-%s-bad-%d", f.field, i), value); !errors.Is(err, ErrInvalidSettingPayload) {
+					t.Fatalf("Put(%v) error = %v, want ErrInvalidSettingPayload", value, err)
+				}
+				if got := getField(f.field); got != f.baseline {
+					t.Fatalf("%s = %q, want %q kept", f.field, got, f.baseline)
+				}
+			})
+		}
 	}
 }
 

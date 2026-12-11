@@ -12,6 +12,19 @@ import (
 	"megaapp-back/internal/httpx/legacy"
 )
 
+// Catalogue errors the frontend reacts to differently, each with its stable code.
+const (
+	ErrorCodeProductNameTaken legacy.ErrorCode = "product_name_taken"
+	ErrorCodeProductInUse     legacy.ErrorCode = "product_in_use"
+	ErrorCodeProductNotFound  legacy.ErrorCode = "product_not_found"
+)
+
+var (
+	errProductNameTaken = legacy.NewCodedError(legacy.ErrorKindValidation, ErrorCodeProductNameTaken, "product with this name already exists")
+	errProductInUse     = legacy.NewCodedError(legacy.ErrorKindConflict, ErrorCodeProductInUse, "product is used in diary entries")
+	errProductNotFound  = legacy.NewCodedError(legacy.ErrorKindNotFound, ErrorCodeProductNotFound, "product not found")
+)
+
 type ProductPreviewData struct {
 	GeneralizedName string  `json:"generalizedName"`
 	Kcals           int64   `json:"kcals"`
@@ -151,7 +164,7 @@ func (s *Service) SaveProduct(ctx context.Context, userID int64, operationID str
 		// All reads happen before the write transaction opens, so it only holds the writes.
 		if catalogueID == nil {
 			if existingByName != nil {
-				return nil, false, legacy.NewError(legacy.ErrorKindValidation, "product with this name already exists")
+				return nil, false, errProductNameTaken
 			}
 		} else {
 			existingByID, err := s.repo.GetCatalogueEntry(ctx, *catalogueID)
@@ -159,10 +172,10 @@ func (s *Service) SaveProduct(ctx context.Context, userID int64, operationID str
 				return nil, false, legacy.WrapError(legacy.ErrorKindInternal, "Failed to load product", err)
 			}
 			if existingByID == nil {
-				return nil, false, legacy.NewError(legacy.ErrorKindNotFound, "product not found")
+				return nil, false, errProductNotFound
 			}
 			if existingByName != nil && existingByName.ID != *catalogueID {
-				return nil, false, legacy.NewError(legacy.ErrorKindValidation, "product with this name already exists")
+				return nil, false, errProductNameTaken
 			}
 		}
 
@@ -192,7 +205,7 @@ func (s *Service) SaveProduct(ctx context.Context, userID int64, operationID str
 			}
 			if !updated {
 				_ = tx.Rollback()
-				return nil, false, legacy.NewError(legacy.ErrorKindNotFound, "product not found")
+				return nil, false, errProductNotFound
 			}
 			resultID = *catalogueID
 		}
@@ -243,7 +256,7 @@ func (s *Service) RegenerateProductImage(ctx context.Context, userID int64, cata
 		return "", legacy.WrapError(legacy.ErrorKindInternal, "Failed to load product", err)
 	}
 	if entry == nil {
-		return "", legacy.NewError(legacy.ErrorKindNotFound, "product not found")
+		return "", errProductNotFound
 	}
 
 	if s.imageGenerationRequest == nil {
@@ -307,7 +320,7 @@ func (s *Service) DeleteProduct(ctx context.Context, userID int64, operationID s
 		return false, false, legacy.WrapError(legacy.ErrorKindInternal, "Failed to load product", err)
 	}
 	if entry == nil {
-		return false, false, legacy.NewError(legacy.ErrorKindNotFound, "product not found")
+		return false, false, errProductNotFound
 	}
 
 	count, err := s.repo.CountDiaryEntriesByCatalogueID(ctx, catalogueID)
@@ -315,7 +328,7 @@ func (s *Service) DeleteProduct(ctx context.Context, userID int64, operationID s
 		return false, false, legacy.WrapError(legacy.ErrorKindInternal, "Failed to check product usage", err)
 	}
 	if count > 0 {
-		return false, false, legacy.NewError(legacy.ErrorKindConflict, "product is used in diary entries")
+		return false, false, errProductInUse
 	}
 
 	tx, err := s.idempotency.BeginTx(ctx)

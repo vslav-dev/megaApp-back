@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"megaapp-back/internal/platform/idempotency"
@@ -32,11 +33,73 @@ type PaletteTuning struct {
 	Saturation int64 `json:"saturation"`
 }
 
+// Language is the user's interface language choice. LanguageAuto leaves the pick to the frontend
+// (the first supported language among the browser's preferred ones, else English); the backend
+// itself never translates anything.
+type Language string
+
+const (
+	LanguageAuto Language = "auto"
+	LanguageEn   Language = "en"
+	LanguageRu   Language = "ru"
+)
+
+func (l *Language) UnmarshalJSON(data []byte) error {
+	return unmarshalEnum(data, l, LanguageAuto, LanguageEn, LanguageRu)
+}
+
+// DateFormat is the order of day, month and year in dates, independent of the language:
+// 31.12.2026, 12/31/2026 or 2026-12-31.
+type DateFormat string
+
+const (
+	DateFormatDMY DateFormat = "dmy"
+	DateFormatMDY DateFormat = "mdy"
+	DateFormatYMD DateFormat = "ymd"
+)
+
+func (f *DateFormat) UnmarshalJSON(data []byte) error {
+	return unmarshalEnum(data, f, DateFormatDMY, DateFormatMDY, DateFormatYMD)
+}
+
+// TimeFormat is the clock in times, independent of the language: 14:05 or 2:05 PM.
+type TimeFormat string
+
+const (
+	TimeFormat24h TimeFormat = "24h"
+	TimeFormat12h TimeFormat = "12h"
+)
+
+func (f *TimeFormat) UnmarshalJSON(data []byte) error {
+	return unmarshalEnum(data, f, TimeFormat24h, TimeFormat12h)
+}
+
+// unmarshalEnum accepts only one of the allowed values, so both the whitelist and the round-trip
+// validation of Put refuse anything else like any other malformed field.
+func unmarshalEnum[T ~string](data []byte, target *T, allowed ...T) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if !slices.Contains(allowed, T(value)) {
+		return fmt.Errorf("unknown value %q, want one of %q", value, allowed)
+	}
+	*target = T(value)
+	return nil
+}
+
 type CoreSettings struct {
 	SelectedChapterFood  bool           `json:"selectedChapterFood"`
 	SelectedChapterMoney bool           `json:"selectedChapterMoney"`
 	ChartPaletteLight    *PaletteTuning `json:"chartPaletteLight"`
 	ChartPaletteDark     *PaletteTuning `json:"chartPaletteDark"`
+	Language             Language       `json:"language"`
+	DateFormat           DateFormat     `json:"dateFormat"`
+	TimeFormat           TimeFormat     `json:"timeFormat"`
+}
+
+func defaultCoreSettings() *CoreSettings {
+	return &CoreSettings{Language: LanguageAuto, DateFormat: DateFormatDMY, TimeFormat: TimeFormat24h}
 }
 
 //                                                                          FOOD
@@ -170,7 +233,7 @@ type namespaceDescriptor struct {
 var namespaceDescriptors = map[string]namespaceDescriptor{
 	NamespaceCore: {
 		newStruct: func() any { return &CoreSettings{} },
-		defaults:  func() any { return &CoreSettings{} },
+		defaults:  func() any { return defaultCoreSettings() },
 	},
 	NamespaceFood: {
 		newStruct: func() any { return &FoodSettings{} },

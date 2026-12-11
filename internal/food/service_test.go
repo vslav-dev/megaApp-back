@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"megaapp-back/internal/httpx/legacy"
 	"megaapp-back/internal/platform/idempotency"
 	"megaapp-back/internal/platform/sqlite"
 
@@ -693,6 +694,61 @@ func TestDeleteProductRetrySucceedsInsteadOfNotFound(t *testing.T) {
 	}
 	if applied {
 		t.Fatal("DeleteProduct() retry applied = true, want false (replay)")
+	}
+}
+
+// The frontend branches on these codes, never on the error text.
+func TestCatalogueErrorsCarryCodes(t *testing.T) {
+	db := openFoodTestDB(t)
+	service := NewService(NewRepository(db, sqlite.WriteDB{DB: db}), idempotency.NewStore(sqlite.WriteDB{DB: db}))
+	service.SetEmbeddingGenerator(fakeEmbeddingGenerator{})
+	missingID := int64(999)
+	input := ProductInput{Name: "Apple", Kcals: 50, Protein: 1, Fat: 0, Carbs: 10, Fiber: 2, Description: "Fruit"}
+
+	tests := []struct {
+		name string
+		run  func() error
+		want legacy.ErrorCode
+	}{
+		{
+			name: "create with a taken name",
+			run: func() error {
+				_, _, err := service.SaveProduct(context.Background(), 1, "op-create-apple", nil, input)
+				return err
+			},
+			want: ErrorCodeProductNameTaken,
+		},
+		{
+			name: "update a missing product",
+			run: func() error {
+				_, _, err := service.SaveProduct(context.Background(), 1, "op-update-missing", &missingID, input)
+				return err
+			},
+			want: ErrorCodeProductNotFound,
+		},
+		{
+			name: "delete a product used in the diary",
+			run: func() error {
+				_, _, err := service.DeleteProduct(context.Background(), 1, "op-delete-bread", 2)
+				return err
+			},
+			want: ErrorCodeProductInUse,
+		},
+		{
+			name: "delete a missing product",
+			run: func() error {
+				_, _, err := service.DeleteProduct(context.Background(), 1, "op-delete-missing", missingID)
+				return err
+			},
+			want: ErrorCodeProductNotFound,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if code := legacy.ErrorCodeOf(tt.run()); code != tt.want {
+				t.Fatalf("error code = %q, want %q", code, tt.want)
+			}
+		})
 	}
 }
 
