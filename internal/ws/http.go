@@ -1,7 +1,6 @@
 package ws
 
 import (
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -77,14 +76,8 @@ func isAllowedOrigin(r *http.Request) bool {
 	if err != nil || parsed.Host == "" {
 		return false
 	}
-	if strings.EqualFold(parsed.Host, r.Host) {
-		return true
-	}
-	host, port, err := net.SplitHostPort(r.Host)
-	if err != nil || (host != "localhost" && host != "127.0.0.1") || port != "3000" {
-		return false
-	}
-	return (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1") && (parsed.Port() == "4200" || parsed.Port() == "4201")
+	// The dev proxy keeps the browser's Host, so local dev is same-origin too.
+	return strings.EqualFold(parsed.Host, r.Host)
 }
 
 func writeError(w http.ResponseWriter, statusCode int, message string) {
