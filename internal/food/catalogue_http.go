@@ -165,7 +165,7 @@ func (h *CatalogueHandler) DeleteCatalogueEntry(w http.ResponseWriter, r *http.R
 		return
 	}
 	if !deleted {
-		legacy.WriteResultError(w, http.StatusNotFound, "product not found")
+		legacy.WriteAppResultError(w, errProductNotFound, http.StatusNotFound, "")
 		return
 	}
 

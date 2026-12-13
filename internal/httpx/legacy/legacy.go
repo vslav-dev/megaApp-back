@@ -22,8 +22,14 @@ const (
 	ErrorKindRequestTooLarge ErrorKind = "request_too_large"
 )
 
+// ErrorCode is a stable machine-readable reason sent next to the error text, for the few errors
+// the frontend reacts to differently. The text stays English diagnostics and is never shown to the
+// user, so the frontend branches on the code, never on the text.
+type ErrorCode string
+
 type AppError struct {
 	Kind    ErrorKind
+	Code    ErrorCode
 	Message string
 	Cause   error
 }
@@ -49,6 +55,10 @@ func NewError(kind ErrorKind, message string) error {
 	return &AppError{Kind: kind, Message: message}
 }
 
+func NewCodedError(kind ErrorKind, code ErrorCode, message string) error {
+	return &AppError{Kind: kind, Code: code, Message: message}
+}
+
 func WrapError(kind ErrorKind, message string, cause error) error {
 	return &AppError{Kind: kind, Message: message, Cause: cause}
 }
@@ -56,6 +66,13 @@ func WrapError(kind ErrorKind, message string, cause error) error {
 func ErrorKindOf(err error) ErrorKind {
 	if appErr, ok := errors.AsType[*AppError](err); ok {
 		return appErr.Kind
+	}
+	return ""
+}
+
+func ErrorCodeOf(err error) ErrorCode {
+	if appErr, ok := errors.AsType[*AppError](err); ok {
+		return appErr.Code
 	}
 	return ""
 }
@@ -142,21 +159,25 @@ func WriteResultError(w http.ResponseWriter, statusCode int, message string) {
 }
 
 func WriteAppMessageError(w http.ResponseWriter, err error, fallbackStatus int, fallbackMessage string) {
-	statusCode := ErrorStatusCodeOf(err, fallbackStatus)
-	logServerError(err, statusCode)
-	WriteMessage(w, statusCode, ErrorMessageOf(err, fallbackMessage))
+	writeAppError(w, err, fallbackStatus, map[string]any{"message": ErrorMessageOf(err, fallbackMessage)})
 }
 
 func WriteAppDetailError(w http.ResponseWriter, err error, fallbackStatus int, fallbackMessage string) {
-	statusCode := ErrorStatusCodeOf(err, fallbackStatus)
-	logServerError(err, statusCode)
-	WriteDetail(w, statusCode, ErrorMessageOf(err, fallbackMessage))
+	writeAppError(w, err, fallbackStatus, map[string]any{"detail": ErrorMessageOf(err, fallbackMessage)})
 }
 
 func WriteAppResultError(w http.ResponseWriter, err error, fallbackStatus int, fallbackMessage string) {
+	writeAppError(w, err, fallbackStatus, map[string]any{"result": false, "error": ErrorMessageOf(err, fallbackMessage)})
+}
+
+// writeAppError sends the error's payload with its code added, when the error carries one.
+func writeAppError(w http.ResponseWriter, err error, fallbackStatus int, payload map[string]any) {
 	statusCode := ErrorStatusCodeOf(err, fallbackStatus)
 	logServerError(err, statusCode)
-	WriteResultError(w, statusCode, ErrorMessageOf(err, fallbackMessage))
+	if code := ErrorCodeOf(err); code != "" {
+		payload["code"] = code
+	}
+	WriteJSON(w, statusCode, payload)
 }
 
 func DecodeJSON(r *http.Request, dst any) error {

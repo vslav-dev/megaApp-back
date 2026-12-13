@@ -25,12 +25,12 @@ func TestOriginMiddleware(t *testing.T) {
 		{name: "user-initiated navigation", method: http.MethodPost, host: "app.vslav.dev", headers: map[string]string{"Sec-Fetch-Site": "none"}, want: http.StatusOK},
 		{name: "swagger try-it-out", method: http.MethodPost, host: "test.vslav.dev", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://test.vslav.dev"}, want: http.StatusOK},
 
-		// Local dev: `ng serve` proxies /api with changeOrigin, so the backend sees Host localhost:3000
-		// while the browser considers the call same-origin to :4200.
-		{name: "dev proxy from 4200", method: http.MethodPost, host: "localhost:3000", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://localhost:4200"}, want: http.StatusOK},
-		{name: "dev proxy from 4201", method: http.MethodPost, host: "localhost:3000", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://localhost:4201"}, want: http.StatusOK},
-		{name: "dev proxy via 127.0.0.1", method: http.MethodPost, host: "127.0.0.1:3000", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:4200"}, want: http.StatusOK},
-		{name: "dev proxy through a tunnel", method: http.MethodPost, host: "localhost:3000", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://dev.ngrok.app"}, want: http.StatusOK},
+		// Local dev: `ng serve` proxies /api keeping the browser's Host, so the backend sees the dev
+		// server's address, the same as Origin. Over plain http from another device of the network the
+		// browser sends no Sec-Fetch-Site, and Origin against Host decides.
+		{name: "dev server on localhost", method: http.MethodPost, host: "localhost:4200", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://localhost:4200"}, want: http.StatusOK},
+		{name: "dev server from the local network", method: http.MethodPost, host: "macbook.local:4200", headers: map[string]string{"Origin": "http://macbook.local:4200"}, want: http.StatusOK},
+		{name: "dev server through a tunnel", method: http.MethodPost, host: "dev.ngrok.app", headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://dev.ngrok.app"}, want: http.StatusOK},
 
 		// Cross-origin browser requests with a state-changing method.
 		{name: "cross-site POST", method: http.MethodPost, host: "app.vslav.dev", headers: map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}, want: http.StatusForbidden},

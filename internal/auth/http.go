@@ -175,8 +175,9 @@ func Middleware(service *Service) func(http.Handler) http.Handler {
 }
 
 // crossOriginProtection judges by Sec-Fetch-Site, falling back to Origin against Host. In local dev
-// `ng serve` proxies /api with changeOrigin, so the backend sees Host localhost:3000 while the
-// browser still reports the call as same-origin: no trusted dev origins are needed.
+// `ng serve` proxies /api keeping the browser's Host, so both checks see the dev server's address,
+// on localhost or from another device of the network (plain http, no Sec-Fetch-Site): no trusted
+// dev origins are needed.
 var crossOriginProtection = newCrossOriginProtection()
 
 func newCrossOriginProtection() *http.CrossOriginProtection {
