@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"fmt"
+	"os"
 	"sync"
 	"testing"
 
@@ -14,57 +16,75 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestServiceEntryOverlapRejectedWithinSameTrack(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	kindID := createTestActivityKind(t, service, 1, "Coding", nil)
+// testCatalog is a small catalog: Game with ATS, Media with a background Youtube and a
+// non-background Reddit, plus an archived variant of Game.
+type testCatalog struct {
+	gameID, mediaID                            int64
+	atsID, archivedGameID, youtubeID, redditID int64
+}
 
-	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-	}); err != nil {
-		t.Fatalf("CreateEntry() first error = %v", err)
-	}
+func seedTestCatalog(t *testing.T, service *Service, userID int64) testCatalog {
+	t.Helper()
+	var c testCatalog
+	c.gameID = createTestActivity(t, service, userID, "Game")
+	c.mediaID = createTestActivity(t, service, userID, "Media")
+	c.atsID = createTestVariant(t, service, userID, VariantInput{ActivityID: c.gameID, Name: "ATS"})
+	c.archivedGameID = createTestVariant(t, service, userID, VariantInput{ActivityID: c.gameID, Name: "Old game", IsArchived: true})
+	c.youtubeID = createTestVariant(t, service, userID, VariantInput{ActivityID: c.mediaID, Name: "Youtube", IsBackground: true})
+	c.redditID = createTestVariant(t, service, userID, VariantInput{ActivityID: c.mediaID, Name: "Reddit"})
+	return c
+}
 
-	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T11:00:00Z",
-		EndAt:          "2026-07-06T13:00:00Z",
-	})
-	if err == nil {
-		t.Fatal("CreateEntry() overlapping error = nil, want conflict")
-	}
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-		t.Fatalf("CreateEntry() error kind = %v, want conflict", legacy.ErrorKindOf(err))
+func entryAt(variantID int64, startAt string, endAt string) EntryInput {
+	return EntryInput{
+		VariantID: variantID,
+		StartAt:   startAt, EndAt: endAt,
 	}
 }
 
-func TestServiceEntryOverlapAllowedAcrossDifferentTracks(t *testing.T) {
+func TestServiceEntryOverlap(t *testing.T) {
+	tests := []struct {
+		name         string
+		startAt      string
+		endAt        string
+		wantConflict bool
+	}{
+		{"intersecting", "2026-07-06T11:00:00", "2026-07-06T13:00:00", true},
+		{"inside", "2026-07-06T10:00:00", "2026-07-06T11:00:00", true},
+		{"touching end", "2026-07-06T12:00:00", "2026-07-06T13:00:00", false},
+		{"touching start", "2026-07-06T08:00:00", "2026-07-06T09:00:00", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openTimetrackTestDB(t)
+			insertTimetrackTestUser(t, db, 1, "alice")
+			service := newTestService(db)
+			catalog := seedTestCatalog(t, service, 1)
+
+			if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(catalog.atsID, "2026-07-06T09:00:00", "2026-07-06T12:00:00")); err != nil {
+				t.Fatalf("CreateEntry() first error = %v", err)
+			}
+			_, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(catalog.redditID, tt.startAt, tt.endAt))
+			if gotConflict := legacy.ErrorKindOf(err) == legacy.ErrorKindConflict; gotConflict != tt.wantConflict {
+				t.Fatalf("CreateEntry() error = %v, want conflict = %v", err, tt.wantConflict)
+			}
+		})
+	}
+}
+
+func TestServiceEntryOverlapIgnoresOtherUsers(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
+	insertTimetrackTestUser(t, db, 2, "bob")
 	service := newTestService(db)
-	kindID := createTestActivityKind(t, service, 1, "Coding", nil)
+	alice := seedTestCatalog(t, service, 1)
+	bob := seedTestCatalog(t, service, 2)
 
-	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-	}); err != nil {
-		t.Fatalf("CreateEntry() primary error = %v", err)
+	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(alice.atsID, "2026-07-06T09:00:00", "2026-07-06T12:00:00")); err != nil {
+		t.Fatalf("CreateEntry() alice error = %v", err)
 	}
-
-	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackSecondary,
-		StartAt:        "2026-07-06T09:30:00Z",
-		EndAt:          "2026-07-06T10:15:00Z",
-	}); err != nil {
-		t.Fatalf("CreateEntry() secondary error = %v, want success (different track)", err)
+	if _, err := service.CreateEntry(context.Background(), 2, rand.Text(), entryAt(bob.atsID, "2026-07-06T09:00:00", "2026-07-06T12:00:00")); err != nil {
+		t.Fatalf("CreateEntry() bob error = %v, want success", err)
 	}
 }
 
@@ -72,359 +92,242 @@ func TestServiceEntryEndAtMustBeAfterStartAt(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
 	service := newTestService(db)
-	kindID := createTestActivityKind(t, service, 1, "Coding", nil)
+	catalog := seedTestCatalog(t, service, 1)
 
-	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T12:00:00Z",
-		EndAt:          "2026-07-06T09:00:00Z",
-	})
+	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(catalog.atsID, "2026-07-06T12:00:00", "2026-07-06T09:00:00"))
 	if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
 		t.Fatalf("CreateEntry() error kind = %v, want validation", legacy.ErrorKindOf(err))
 	}
 }
 
-func TestServiceUpdateEntryTimeExcludesItselfFromOverlapCheck(t *testing.T) {
+func TestServiceCreateEntrySelectionValidation(t *testing.T) {
+	db := openTimetrackTestDB(t)
+	insertTimetrackTestUser(t, db, 1, "alice")
+	insertTimetrackTestUser(t, db, 2, "bob")
+	service := newTestService(db)
+	c := seedTestCatalog(t, service, 1)
+	bob := seedTestCatalog(t, service, 2)
+	archivedActivityID := createTestActivity(t, service, 1, "Old")
+	oldActivityVariantID := createTestVariant(t, service, 1, VariantInput{ActivityID: archivedActivityID, Name: "Old thing"})
+	if err := service.UpdateActivity(context.Background(), 1, archivedActivityID, ActivityInput{Name: "Old", Color: "#123456", IsArchived: true}); err != nil {
+		t.Fatalf("UpdateActivity() error = %v", err)
+	}
+
+	tests := []struct {
+		name      string
+		selection EntrySelection
+		wantValid bool
+	}{
+		{"variant", EntrySelection{VariantID: c.atsID}, true},
+		{"variant and background", EntrySelection{VariantID: c.atsID, BackgroundVariantID: &c.youtubeID}, true},
+		{"no variant", EntrySelection{}, false},
+		{"unknown variant", EntrySelection{VariantID: 999}, false},
+		{"variant of an archived activity", EntrySelection{VariantID: oldActivityVariantID}, false},
+		{"archived variant", EntrySelection{VariantID: c.archivedGameID}, false},
+		{"background not marked as background", EntrySelection{VariantID: c.atsID, BackgroundVariantID: &c.redditID}, false},
+		{"background of the same activity", EntrySelection{VariantID: c.redditID, BackgroundVariantID: &c.youtubeID}, true},
+		{"variant as its own background", EntrySelection{VariantID: c.youtubeID, BackgroundVariantID: &c.youtubeID}, false},
+		{"another user's variant", EntrySelection{VariantID: bob.atsID}, false},
+		{"another user's background", EntrySelection{VariantID: c.atsID, BackgroundVariantID: &bob.youtubeID}, false},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Each case gets its own hour so valid ones never collide as overlaps.
+			startAt := fmt.Sprintf("2026-07-06T%02d:00:00", 10+i)
+			endAt := fmt.Sprintf("2026-07-06T%02d:30:00", 10+i)
+			_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
+				EntrySelection: tt.selection,
+				StartAt:        startAt, EndAt: endAt,
+			})
+			if tt.wantValid && err != nil {
+				t.Fatalf("CreateEntry() error = %v, want success", err)
+			}
+			if !tt.wantValid && legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
+				t.Fatalf("CreateEntry() error = %v, want validation", err)
+			}
+		})
+	}
+}
+
+func TestServiceUpdateEntryTimeKeepsSelectionAndExcludesItself(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
 	service := newTestService(db)
-	kindID := createTestActivityKind(t, service, 1, "Coding", nil)
+	c := seedTestCatalog(t, service, 1)
 
 	entryID, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
+		VariantID: c.atsID, BackgroundVariantID: &c.youtubeID,
+		StartAt: "2026-07-06T09:00:00", EndAt: "2026-07-06T12:00:00",
 	})
 	if err != nil {
 		t.Fatalf("CreateEntry() error = %v", err)
 	}
 
-	if err := service.UpdateEntryTime(context.Background(), 1, rand.Text(), entryID, EntryTimeInput{
-		Track:   TrackPrimary,
-		StartAt: "2026-07-06T09:30:00Z",
-		EndAt:   "2026-07-06T12:30:00Z",
-	}); err != nil {
+	if err := service.UpdateEntryTime(context.Background(), 1, rand.Text(), entryID, EntryTime{StartAt: "2026-07-06T09:30:00", EndAt: "2026-07-06T12:30:00"}); err != nil {
 		t.Fatalf("UpdateEntryTime() error = %v, want success (moving itself)", err)
 	}
+
+	entry := getTestEntry(t, service, entryID)
+	if entry.StartAt != "2026-07-06T09:30:00" || entry.EndAt != "2026-07-06T12:30:00" {
+		t.Fatalf("entry time = %s–%s, want 09:30–12:30", entry.StartAt, entry.EndAt)
+	}
+	if entry.VariantID != c.atsID || entry.BackgroundVariantID == nil || *entry.BackgroundVariantID != c.youtubeID {
+		t.Fatalf("entry selection changed: %+v", entry)
+	}
 }
 
-func TestServiceUpdateEntryTimeDoesNotRevalidateSelection(t *testing.T) {
+func TestServiceUpdateEntrySelectionKeepsTime(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
 	service := newTestService(db)
-	groupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	optionID := createTestCategoryOption(t, service, 1, groupID, "ATS")
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: groupID, Required: true}})
+	c := seedTestCatalog(t, service, 1)
 
-	entryID, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-		Options:        []EntryOption{{GroupID: groupID, OptionID: optionID}},
-	})
+	entryID, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(c.atsID, "2026-07-06T09:00:00", "2026-07-06T12:00:00"))
 	if err != nil {
 		t.Fatalf("CreateEntry() error = %v", err)
 	}
 
-	// Archive the kind after the entry was created — a pure time update must
-	// still succeed, because update-time never revalidates the selection.
-	if err := service.UpdateActivityKind(context.Background(), 1, kindID, ActivityKindInput{
-		Name:          "Game",
-		GroupBindings: []GroupBinding{{GroupID: groupID, Required: true}},
-		IsArchived:    true,
-	}); err != nil {
-		t.Fatalf("UpdateActivityKind() error = %v", err)
-	}
-
-	if err := service.UpdateEntryTime(context.Background(), 1, rand.Text(), entryID, EntryTimeInput{
-		Track:   TrackPrimary,
-		StartAt: "2026-07-06T10:00:00Z",
-		EndAt:   "2026-07-06T13:00:00Z",
-	}); err != nil {
-		t.Fatalf("UpdateEntryTime() error = %v, want success even with archived kind", err)
-	}
-
-	entry, err := service.repo.GetEntryByID(context.Background(), 1, entryID)
-	if err != nil {
-		t.Fatalf("GetEntryByID() error = %v", err)
-	}
-	if len(entry.Options) != 1 || entry.Options[0].OptionID != optionID {
-		t.Fatalf("Options = %+v, want unchanged [%d]", entry.Options, optionID)
-	}
-}
-
-func TestServiceUpdateEntrySelectionDoesNotChangeTime(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	groupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	optionAID := createTestCategoryOption(t, service, 1, groupID, "ATS")
-	optionBID := createTestCategoryOption(t, service, 1, groupID, "ETS2")
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: groupID, Required: true}})
-
-	entryID, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-		Options:        []EntryOption{{GroupID: groupID, OptionID: optionAID}},
-	})
-	if err != nil {
-		t.Fatalf("CreateEntry() error = %v", err)
-	}
-
-	if err := service.UpdateEntrySelection(context.Background(), 1, rand.Text(), entryID, EntrySelectionInput{
-		ActivityKindID: kindID,
-		Options:        []EntryOption{{GroupID: groupID, OptionID: optionBID}},
-	}); err != nil {
+	if err := service.UpdateEntrySelection(context.Background(), 1, rand.Text(), entryID, EntrySelection{VariantID: c.redditID, BackgroundVariantID: &c.youtubeID}); err != nil {
 		t.Fatalf("UpdateEntrySelection() error = %v", err)
 	}
 
-	entry, err := service.repo.GetEntryByID(context.Background(), 1, entryID)
+	entry := getTestEntry(t, service, entryID)
+	if entry.VariantID != c.redditID || entry.BackgroundVariantID == nil {
+		t.Fatalf("entry selection = %+v, want Reddit with background", entry)
+	}
+	if entry.StartAt != "2026-07-06T09:00:00" || entry.EndAt != "2026-07-06T12:00:00" {
+		t.Fatalf("entry time changed: %s–%s", entry.StartAt, entry.EndAt)
+	}
+}
+
+func TestServiceCreateActivityAddsItsFirstVariant(t *testing.T) {
+	db := openTimetrackTestDB(t)
+	insertTimetrackTestUser(t, db, 1, "alice")
+	service := newTestService(db)
+
+	created, err := service.CreateActivity(context.Background(), 1, ActivityInput{Name: "Meal", Color: "#336699"})
 	if err != nil {
-		t.Fatalf("GetEntryByID() error = %v", err)
+		t.Fatalf("CreateActivity() error = %v", err)
 	}
-	if entry.StartAt != "2026-07-06T09:00:00Z" || entry.EndAt != "2026-07-06T12:00:00Z" {
-		t.Fatalf("time fields changed: startAt=%s endAt=%s", entry.StartAt, entry.EndAt)
+
+	catalog, err := service.GetCatalog(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("GetCatalog() error = %v", err)
 	}
-	if len(entry.Options) != 1 || entry.Options[0].OptionID != optionBID {
-		t.Fatalf("Options = %+v, want [%d]", entry.Options, optionBID)
+	if len(catalog.Variants) != 1 {
+		t.Fatalf("variants = %+v, want one variant of the new activity", catalog.Variants)
+	}
+	variant := catalog.Variants[0]
+	if variant.ID != created.VariantID || variant.ActivityID != created.ID || variant.Name != "Meal" {
+		t.Fatalf("variant = %+v, want \"Meal\" #%d of activity #%d", variant, created.VariantID, created.ID)
 	}
 }
 
-func TestServiceCreateEntryRequiresRequiredGroup(t *testing.T) {
+func TestServiceDeleteVariantKeepsTheLastOne(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
 	service := newTestService(db)
-	groupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: groupID, Required: true}})
 
-	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-	})
+	created, err := service.CreateActivity(context.Background(), 1, ActivityInput{Name: "Sport", Color: "#336699"})
+	if err != nil {
+		t.Fatalf("CreateActivity() error = %v", err)
+	}
+	if err := service.DeleteVariant(context.Background(), 1, created.VariantID); legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
+		t.Fatalf("DeleteVariant(last) error = %v, want conflict", err)
+	}
+
+	extraID := createTestVariant(t, service, 1, VariantInput{ActivityID: created.ID, Name: "Run"})
+	if err := service.DeleteVariant(context.Background(), 1, extraID); err != nil {
+		t.Fatalf("DeleteVariant(extra) error = %v", err)
+	}
+}
+
+func TestServiceActivityColorValidation(t *testing.T) {
+	db := openTimetrackTestDB(t)
+	insertTimetrackTestUser(t, db, 1, "alice")
+	service := newTestService(db)
+
+	for _, color := range []string{"", "red", "#12345", "#1234567", "123456"} {
+		_, err := service.CreateActivity(context.Background(), 1, ActivityInput{Name: "Game", Color: color})
+		if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
+			t.Fatalf("CreateActivity(color %q) error = %v, want validation", color, err)
+		}
+	}
+}
+
+func TestServiceVariantCannotMoveToAnotherActivity(t *testing.T) {
+	db := openTimetrackTestDB(t)
+	insertTimetrackTestUser(t, db, 1, "alice")
+	service := newTestService(db)
+	c := seedTestCatalog(t, service, 1)
+
+	err := service.UpdateVariant(context.Background(), 1, c.atsID, VariantInput{ActivityID: c.mediaID, Name: "ATS"})
 	if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
-		t.Fatalf("CreateEntry() error kind = %v, want validation (missing required group)", legacy.ErrorKindOf(err))
+		t.Fatalf("UpdateVariant() error = %v, want validation", err)
 	}
 }
 
-func TestServiceCreateEntryRejectsGroupNotBoundToKind(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	boundGroupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	foreignGroupID := createTestCategoryGroup(t, service, 1, "Source", nil)
-	foreignOptionID := createTestCategoryOption(t, service, 1, foreignGroupID, "YouTube")
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: boundGroupID, Required: false}})
-
-	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-		Options:        []EntryOption{{GroupID: foreignGroupID, OptionID: foreignOptionID}},
-	})
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
-		t.Fatalf("CreateEntry() error kind = %v, want validation (group not applicable)", legacy.ErrorKindOf(err))
-	}
-}
-
-func TestServiceCreateEntryRejectsOptionFromWrongGroup(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	groupAID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	groupBID := createTestCategoryGroup(t, service, 1, "Source", nil)
-	optionInGroupB := createTestCategoryOption(t, service, 1, groupBID, "YouTube")
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{
-		{GroupID: groupAID, Required: false},
-		{GroupID: groupBID, Required: false},
-	})
-
-	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-		// claims optionInGroupB under groupAID, which is wrong.
-		Options: []EntryOption{{GroupID: groupAID, OptionID: optionInGroupB}},
-	})
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
-		t.Fatalf("CreateEntry() error kind = %v, want validation (option from wrong group)", legacy.ErrorKindOf(err))
-	}
-}
-
-func TestServiceCreateEntryRejectsTwoOptionsInSameGroup(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	groupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	optionAID := createTestCategoryOption(t, service, 1, groupID, "ATS")
-	optionBID := createTestCategoryOption(t, service, 1, groupID, "ETS2")
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: groupID, Required: false}})
-
-	_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-		Options: []EntryOption{
-			{GroupID: groupID, OptionID: optionAID},
-			{GroupID: groupID, OptionID: optionBID},
+func TestServiceVariantDeleteBlockedWhileUsed(t *testing.T) {
+	tests := []struct {
+		name      string
+		selection func(c testCatalog) EntrySelection
+		variantID func(c testCatalog) int64
+	}{
+		{
+			name:      "as variant",
+			selection: func(c testCatalog) EntrySelection { return EntrySelection{VariantID: c.atsID} },
+			variantID: func(c testCatalog) int64 { return c.atsID },
 		},
-	})
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
-		t.Fatalf("CreateEntry() error kind = %v, want validation (single-select violated)", legacy.ErrorKindOf(err))
+		{
+			name: "as background",
+			selection: func(c testCatalog) EntrySelection {
+				return EntrySelection{VariantID: c.atsID, BackgroundVariantID: &c.youtubeID}
+			},
+			variantID: func(c testCatalog) int64 { return c.youtubeID },
+		},
 	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openTimetrackTestDB(t)
+			insertTimetrackTestUser(t, db, 1, "alice")
+			service := newTestService(db)
+			c := seedTestCatalog(t, service, 1)
 
-func TestServiceCreateEntryRejectsArchivedKindGroupAndOption(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
+			entryID, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
+				EntrySelection: tt.selection(c),
+				StartAt:        "2026-07-06T09:00:00", EndAt: "2026-07-06T10:00:00",
+			})
+			if err != nil {
+				t.Fatalf("CreateEntry() error = %v", err)
+			}
+			if err := service.DeleteVariant(context.Background(), 1, tt.variantID(c)); legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
+				t.Fatalf("DeleteVariant() error = %v, want conflict", err)
+			}
 
-	t.Run("archived kind", func(t *testing.T) {
-		kindID := createTestActivityKind(t, service, 1, "Sleep", nil)
-		if err := service.UpdateActivityKind(context.Background(), 1, kindID, ActivityKindInput{Name: "Sleep", IsArchived: true}); err != nil {
-			t.Fatalf("UpdateActivityKind() error = %v", err)
-		}
-		_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-			ActivityKindID: kindID, Track: TrackPrimary, StartAt: "2026-07-06T09:00:00Z", EndAt: "2026-07-06T10:00:00Z",
+			if err := service.DeleteEntry(context.Background(), 1, rand.Text(), entryID); err != nil {
+				t.Fatalf("DeleteEntry() error = %v", err)
+			}
+			if err := service.DeleteVariant(context.Background(), 1, tt.variantID(c)); err != nil {
+				t.Fatalf("DeleteVariant() after entry delete error = %v", err)
+			}
 		})
-		if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
-			t.Fatalf("CreateEntry() error kind = %v, want validation (archived kind)", legacy.ErrorKindOf(err))
-		}
-	})
-
-	t.Run("archived option", func(t *testing.T) {
-		groupID := createTestCategoryGroup(t, service, 1, "Game2", nil)
-		optionID := createTestCategoryOption(t, service, 1, groupID, "ATS2")
-		kindID := createTestActivityKind(t, service, 1, "Game2", []GroupBinding{{GroupID: groupID, Required: false}})
-		if err := service.UpdateCategoryOption(context.Background(), 1, optionID, CategoryOptionInput{GroupID: groupID, Name: "ATS2", IsArchived: true}); err != nil {
-			t.Fatalf("UpdateCategoryOption() error = %v", err)
-		}
-		_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-			ActivityKindID: kindID, Track: TrackPrimary, StartAt: "2026-07-06T09:00:00Z", EndAt: "2026-07-06T10:00:00Z",
-			Options: []EntryOption{{GroupID: groupID, OptionID: optionID}},
-		})
-		if legacy.ErrorKindOf(err) != legacy.ErrorKindValidation {
-			t.Fatalf("CreateEntry() error kind = %v, want validation (archived option)", legacy.ErrorKindOf(err))
-		}
-	})
-}
-
-func TestServiceOnlyOneNonArchivedAreaGroupPerUser(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	areaKind := CategoryGroupKindArea
-
-	firstID, err := service.CreateCategoryGroup(context.Background(), 1, CategoryGroupInput{Name: "Life area", Kind: &areaKind})
-	if err != nil {
-		t.Fatalf("CreateCategoryGroup() first error = %v", err)
-	}
-
-	_, err = service.CreateCategoryGroup(context.Background(), 1, CategoryGroupInput{Name: "Second area", Kind: &areaKind})
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-		t.Fatalf("CreateCategoryGroup() second error kind = %v, want conflict", legacy.ErrorKindOf(err))
-	}
-
-	// Archiving the first frees the slot for a new one.
-	if err := service.UpdateCategoryGroup(context.Background(), 1, firstID, CategoryGroupInput{Name: "Life area", Kind: &areaKind, IsArchived: true}); err != nil {
-		t.Fatalf("UpdateCategoryGroup() archive error = %v", err)
-	}
-	if _, err := service.CreateCategoryGroup(context.Background(), 1, CategoryGroupInput{Name: "New area", Kind: &areaKind}); err != nil {
-		t.Fatalf("CreateCategoryGroup() after archiving previous error = %v, want success", err)
 	}
 }
 
-func TestServiceCategoryGroupArchiveBlockedWhileBoundToActiveKind(t *testing.T) {
+func TestServiceActivityDeleteRestrictedByForeignKey(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
 	service := newTestService(db)
-	groupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: groupID, Required: false}})
+	c := seedTestCatalog(t, service, 1)
 
-	err := service.UpdateCategoryGroup(context.Background(), 1, groupID, CategoryGroupInput{Name: "Game", IsArchived: true})
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-		t.Fatalf("UpdateCategoryGroup() archive error kind = %v, want conflict", legacy.ErrorKindOf(err))
-	}
-
-	err = service.DeleteCategoryGroup(context.Background(), 1, groupID)
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-		t.Fatalf("DeleteCategoryGroup() error kind = %v, want conflict", legacy.ErrorKindOf(err))
-	}
-}
-
-func TestServiceRestrictsActivityKindDeleteAtRepoLevelViaForeignKey(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	kindID := createTestActivityKind(t, service, 1, "Coding", nil)
-
-	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID,
-		Track:          TrackPrimary,
-		StartAt:        "2026-07-06T09:00:00Z",
-		EndAt:          "2026-07-06T12:00:00Z",
-	}); err != nil {
+	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(c.atsID, "2026-07-06T09:00:00", "2026-07-06T12:00:00")); err != nil {
 		t.Fatalf("CreateEntry() error = %v", err)
 	}
-
-	_, err := db.Exec(`DELETE FROM timeActivityKind WHERE id = ?`, kindID)
-	if err == nil {
-		t.Fatal("DELETE timeActivityKind error = nil, want FK restrict violation")
+	if _, err := db.Exec(`DELETE FROM timeVariant WHERE id = ?`, c.atsID); err == nil {
+		t.Fatal("DELETE used timeVariant error = nil, want FK restrict violation")
 	}
-}
-
-func TestServiceActivityKindUpdateReplacesGroupBindings(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	groupAID := createTestCategoryGroup(t, service, 1, "A", nil)
-	groupBID := createTestCategoryGroup(t, service, 1, "B", nil)
-
-	kindID := createTestActivityKind(t, service, 1, "Youtube", []GroupBinding{{GroupID: groupAID, Required: true}})
-
-	if err := service.UpdateActivityKind(context.Background(), 1, kindID, ActivityKindInput{
-		Name:          "Youtube",
-		GroupBindings: []GroupBinding{{GroupID: groupBID, Required: false}},
-	}); err != nil {
-		t.Fatalf("UpdateActivityKind() error = %v", err)
-	}
-
-	kind, err := service.repo.GetActivityKindByID(context.Background(), 1, kindID)
-	if err != nil {
-		t.Fatalf("GetActivityKindByID() error = %v", err)
-	}
-	if len(kind.GroupBindings) != 1 || kind.GroupBindings[0].GroupID != groupBID || kind.GroupBindings[0].Required {
-		t.Fatalf("GroupBindings = %+v, want [{%d false}]", kind.GroupBindings, groupBID)
-	}
-}
-
-func TestServiceCategoryOptionDeleteBlockedWhenUsedByEntry(t *testing.T) {
-	db := openTimetrackTestDB(t)
-	insertTimetrackTestUser(t, db, 1, "alice")
-	service := newTestService(db)
-	groupID := createTestCategoryGroup(t, service, 1, "Game", nil)
-	optionID := createTestCategoryOption(t, service, 1, groupID, "ATS")
-	kindID := createTestActivityKind(t, service, 1, "Game", []GroupBinding{{GroupID: groupID, Required: true}})
-
-	if _, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-		ActivityKindID: kindID, Track: TrackPrimary, StartAt: "2026-07-06T09:00:00Z", EndAt: "2026-07-06T10:00:00Z",
-		Options: []EntryOption{{GroupID: groupID, OptionID: optionID}},
-	}); err != nil {
-		t.Fatalf("CreateEntry() error = %v", err)
-	}
-
-	err := service.DeleteCategoryOption(context.Background(), 1, optionID)
-	if legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-		t.Fatalf("DeleteCategoryOption() error kind = %v, want conflict", legacy.ErrorKindOf(err))
+	if _, err := db.Exec(`DELETE FROM timeActivity WHERE id = ?`, c.gameID); err == nil {
+		t.Fatal("DELETE timeActivity error = nil, want FK restrict violation")
 	}
 }
 
@@ -432,7 +335,7 @@ func TestServiceConcurrentOverlappingCreatesExactlyOneSucceeds(t *testing.T) {
 	db := openTimetrackTestDB(t)
 	insertTimetrackTestUser(t, db, 1, "alice")
 	service := newTestService(db)
-	kindID := createTestActivityKind(t, service, 1, "Coding", nil)
+	c := seedTestCatalog(t, service, 1)
 
 	const attempts = 10
 	var wg sync.WaitGroup
@@ -441,12 +344,7 @@ func TestServiceConcurrentOverlappingCreatesExactlyOneSucceeds(t *testing.T) {
 
 	for range attempts {
 		wg.Go(func() {
-			_, err := service.CreateEntry(context.Background(), 1, rand.Text(), EntryInput{
-				ActivityKindID: kindID,
-				Track:          TrackPrimary,
-				StartAt:        "2026-07-06T09:00:00Z",
-				EndAt:          "2026-07-06T12:00:00Z",
-			})
+			_, err := service.CreateEntry(context.Background(), 1, rand.Text(), entryAt(c.atsID, "2026-07-06T09:00:00", "2026-07-06T12:00:00"))
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -469,31 +367,31 @@ func TestServiceConcurrentOverlappingCreatesExactlyOneSucceeds(t *testing.T) {
 	}
 }
 
-func createTestActivityKind(t *testing.T, service *Service, userID int64, name string, bindings []GroupBinding) int64 {
+func createTestActivity(t *testing.T, service *Service, userID int64, name string) int64 {
 	t.Helper()
-	id, err := service.CreateActivityKind(context.Background(), userID, ActivityKindInput{Name: name, GroupBindings: bindings})
+	created, err := service.CreateActivity(context.Background(), userID, ActivityInput{Name: name, Color: "#336699"})
 	if err != nil {
-		t.Fatalf("CreateActivityKind() error = %v", err)
+		t.Fatalf("CreateActivity() error = %v", err)
+	}
+	return created.ID
+}
+
+func createTestVariant(t *testing.T, service *Service, userID int64, input VariantInput) int64 {
+	t.Helper()
+	id, err := service.CreateVariant(context.Background(), userID, input)
+	if err != nil {
+		t.Fatalf("CreateVariant() error = %v", err)
 	}
 	return id
 }
 
-func createTestCategoryGroup(t *testing.T, service *Service, userID int64, name string, kind *string) int64 {
+func getTestEntry(t *testing.T, service *Service, entryID int64) Entry {
 	t.Helper()
-	id, err := service.CreateCategoryGroup(context.Background(), userID, CategoryGroupInput{Name: name, Kind: kind})
-	if err != nil {
-		t.Fatalf("CreateCategoryGroup() error = %v", err)
+	entry, err := service.repo.GetEntryByID(context.Background(), 1, entryID)
+	if err != nil || entry == nil {
+		t.Fatalf("GetEntryByID() = %v, %v", entry, err)
 	}
-	return id
-}
-
-func createTestCategoryOption(t *testing.T, service *Service, userID int64, groupID int64, name string) int64 {
-	t.Helper()
-	id, err := service.CreateCategoryOption(context.Background(), userID, CategoryOptionInput{GroupID: groupID, Name: name})
-	if err != nil {
-		t.Fatalf("CreateCategoryOption() error = %v", err)
-	}
-	return id
+	return *entry
 }
 
 func newTestService(db *sql.DB) *Service {
@@ -536,70 +434,21 @@ func openTimetrackTestDB(t *testing.T) *sql.DB {
 			revokedAt TEXT
 		);
 
-		CREATE TABLE timeActivityKind (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			userId INTEGER NOT NULL,
-			name TEXT NOT NULL,
-			groupBindingsJson TEXT NOT NULL DEFAULT '[]',
-			isArchived BOOLEAN NOT NULL DEFAULT 0,
-			createdAt TEXT NOT NULL,
-			updatedAt TEXT NOT NULL,
-			FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
-		);
-
-		CREATE TABLE timeCategoryGroup (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			userId INTEGER NOT NULL,
-			name TEXT NOT NULL,
-			kind TEXT,
-			isArchived BOOLEAN NOT NULL DEFAULT 0,
-			createdAt TEXT NOT NULL,
-			updatedAt TEXT NOT NULL,
-			FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
-		);
-
-		CREATE TABLE timeCategoryOption (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			userId INTEGER NOT NULL,
-			groupId INTEGER NOT NULL,
-			name TEXT NOT NULL,
-			color TEXT,
-			isArchived BOOLEAN NOT NULL DEFAULT 0,
-			createdAt TEXT NOT NULL,
-			updatedAt TEXT NOT NULL,
-			FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
-			FOREIGN KEY (groupId) REFERENCES timeCategoryGroup(id) ON DELETE RESTRICT
-		);
-
-		CREATE TABLE timeEntry (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			userId INTEGER NOT NULL,
-			activityKindId INTEGER NOT NULL,
-			track TEXT NOT NULL,
-			startAt TEXT NOT NULL,
-			endAt TEXT NOT NULL,
-			createdAt TEXT NOT NULL,
-			updatedAt TEXT NOT NULL,
-			FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
-			FOREIGN KEY (activityKindId) REFERENCES timeActivityKind(id) ON DELETE RESTRICT
-		);
-
-		CREATE INDEX idx_timeEntry_userId_track_startAt ON timeEntry (userId, track, startAt);
-
-		CREATE TABLE timeEntryOption (
-			entryId INTEGER NOT NULL,
-			groupId INTEGER NOT NULL,
-			optionId INTEGER NOT NULL,
-			PRIMARY KEY (entryId, groupId),
-			FOREIGN KEY (entryId) REFERENCES timeEntry(id) ON DELETE CASCADE,
-			FOREIGN KEY (groupId) REFERENCES timeCategoryGroup(id) ON DELETE RESTRICT,
-			FOREIGN KEY (optionId) REFERENCES timeCategoryOption(id) ON DELETE RESTRICT
-		);
 	`
 
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		t.Fatalf("Exec() error = %v", err)
+	}
+	// The real migration, so the tests never drift from the shipped schema.
+	timeSchema, err := os.ReadFile("../../migrations/000016_2026-11-11_time_schema.sql")
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if _, err := db.Exec(string(timeSchema)); err != nil {
+		_ = db.Close()
+		t.Fatalf("Exec() time schema error = %v", err)
 	}
 
 	// :memory: without shared cache gives each new pool connection its own

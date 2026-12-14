@@ -25,16 +25,12 @@ func RegisterRoutes(router chi.Router, authService *auth.Service, handler *Handl
 
 		r.Get("/catalog", handler.GetCatalog)
 
-		r.Post("/activity-kinds", handler.CreateActivityKind)
-		r.Put("/activity-kinds/{id}", handler.UpdateActivityKind)
+		r.Post("/activities", handler.CreateActivity)
+		r.Put("/activities/{id}", handler.UpdateActivity)
 
-		r.Post("/category-groups", handler.CreateCategoryGroup)
-		r.Put("/category-groups/{id}", handler.UpdateCategoryGroup)
-		r.Delete("/category-groups/{id}", handler.DeleteCategoryGroup)
-
-		r.Post("/category-options", handler.CreateCategoryOption)
-		r.Put("/category-options/{id}", handler.UpdateCategoryOption)
-		r.Delete("/category-options/{id}", handler.DeleteCategoryOption)
+		r.Post("/variants", handler.CreateVariant)
+		r.Put("/variants/{id}", handler.UpdateVariant)
+		r.Delete("/variants/{id}", handler.DeleteVariant)
 
 		r.Get("/entries", handler.GetEntries)
 		r.Post("/entries", handler.CreateEntry)
@@ -60,29 +56,77 @@ func (h *Handler) GetCatalog(w http.ResponseWriter, r *http.Request) {
 	writeSuccessData(w, http.StatusOK, response)
 }
 
-func (h *Handler) CreateActivityKind(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateActivity(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.UserClaimsFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	var request ActivityKindInput
+	var request ActivityInput
 	if err := legacy.DecodeJSON(r, &request); err != nil {
 		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	createdID, err := h.service.CreateActivityKind(r.Context(), claims.UserID, request)
+	created, err := h.service.CreateActivity(r.Context(), claims.UserID, request)
 	if err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to create activity kind")
+		writeAppError(w, err, http.StatusInternalServerError, "Failed to create activity")
+		return
+	}
+
+	writeSuccessData(w, http.StatusCreated, created)
+}
+
+func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.UserClaimsFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	id, ok := parseIDParam(w, r)
+	if !ok {
+		return
+	}
+
+	var request ActivityInput
+	if err := legacy.DecodeJSON(r, &request); err != nil {
+		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if err := h.service.UpdateActivity(r.Context(), claims.UserID, id, request); err != nil {
+		writeAppError(w, err, http.StatusInternalServerError, "Failed to update activity")
+		return
+	}
+
+	writeSuccessMessage(w, "Activity updated successfully")
+}
+
+func (h *Handler) CreateVariant(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.UserClaimsFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	var request VariantInput
+	if err := legacy.DecodeJSON(r, &request); err != nil {
+		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	createdID, err := h.service.CreateVariant(r.Context(), claims.UserID, request)
+	if err != nil {
+		writeAppError(w, err, http.StatusInternalServerError, "Failed to create variant")
 		return
 	}
 
 	writeSuccessData(w, http.StatusCreated, map[string]int64{"id": createdID})
 }
 
-func (h *Handler) UpdateActivityKind(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateVariant(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.UserClaimsFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "Unauthorized")
@@ -94,43 +138,21 @@ func (h *Handler) UpdateActivityKind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var request ActivityKindInput
+	var request VariantInput
 	if err := legacy.DecodeJSON(r, &request); err != nil {
 		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	if err := h.service.UpdateActivityKind(r.Context(), claims.UserID, id, request); err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to update activity kind")
+	if err := h.service.UpdateVariant(r.Context(), claims.UserID, id, request); err != nil {
+		writeAppError(w, err, http.StatusInternalServerError, "Failed to update variant")
 		return
 	}
 
-	writeSuccessMessage(w, "ActivityKind updated successfully")
+	writeSuccessMessage(w, "Variant updated successfully")
 }
 
-func (h *Handler) CreateCategoryGroup(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.UserClaimsFromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	var request CategoryGroupInput
-	if err := legacy.DecodeJSON(r, &request); err != nil {
-		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	createdID, err := h.service.CreateCategoryGroup(r.Context(), claims.UserID, request)
-	if err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to create category group")
-		return
-	}
-
-	writeSuccessData(w, http.StatusCreated, map[string]int64{"id": createdID})
-}
-
-func (h *Handler) UpdateCategoryGroup(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteVariant(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.UserClaimsFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "Unauthorized")
@@ -142,106 +164,12 @@ func (h *Handler) UpdateCategoryGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var request CategoryGroupInput
-	if err := legacy.DecodeJSON(r, &request); err != nil {
-		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
+	if err := h.service.DeleteVariant(r.Context(), claims.UserID, id); err != nil {
+		writeAppError(w, err, http.StatusInternalServerError, "Failed to delete variant")
 		return
 	}
 
-	if err := h.service.UpdateCategoryGroup(r.Context(), claims.UserID, id, request); err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to update category group")
-		return
-	}
-
-	writeSuccessMessage(w, "CategoryGroup updated successfully")
-}
-
-func (h *Handler) DeleteCategoryGroup(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.UserClaimsFromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	id, ok := parseIDParam(w, r)
-	if !ok {
-		return
-	}
-
-	if err := h.service.DeleteCategoryGroup(r.Context(), claims.UserID, id); err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to delete category group")
-		return
-	}
-
-	writeSuccessMessage(w, "CategoryGroup deleted successfully")
-}
-
-func (h *Handler) CreateCategoryOption(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.UserClaimsFromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	var request CategoryOptionInput
-	if err := legacy.DecodeJSON(r, &request); err != nil {
-		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	createdID, err := h.service.CreateCategoryOption(r.Context(), claims.UserID, request)
-	if err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to create category option")
-		return
-	}
-
-	writeSuccessData(w, http.StatusCreated, map[string]int64{"id": createdID})
-}
-
-func (h *Handler) UpdateCategoryOption(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.UserClaimsFromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	id, ok := parseIDParam(w, r)
-	if !ok {
-		return
-	}
-
-	var request CategoryOptionInput
-	if err := legacy.DecodeJSON(r, &request); err != nil {
-		writeAppError(w, err, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if err := h.service.UpdateCategoryOption(r.Context(), claims.UserID, id, request); err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to update category option")
-		return
-	}
-
-	writeSuccessMessage(w, "CategoryOption updated successfully")
-}
-
-func (h *Handler) DeleteCategoryOption(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.UserClaimsFromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	id, ok := parseIDParam(w, r)
-	if !ok {
-		return
-	}
-
-	if err := h.service.DeleteCategoryOption(r.Context(), claims.UserID, id); err != nil {
-		writeAppError(w, err, http.StatusInternalServerError, "Failed to delete category option")
-		return
-	}
-
-	writeSuccessMessage(w, "CategoryOption deleted successfully")
+	writeSuccessMessage(w, "Variant deleted successfully")
 }
 
 func (h *Handler) GetEntries(w http.ResponseWriter, r *http.Request) {
@@ -302,14 +230,14 @@ func (h *Handler) UpdateEntryTime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var request struct {
-		EntryTimeInput
+		EntryTime
 		OperationID string `json:"operationId"`
 	}
 	if !decodeEntryWrite(w, r, &request, &request.OperationID) {
 		return
 	}
 
-	if err := h.service.UpdateEntryTime(r.Context(), claims.UserID, request.OperationID, id, request.EntryTimeInput); err != nil {
+	if err := h.service.UpdateEntryTime(r.Context(), claims.UserID, request.OperationID, id, request.EntryTime); err != nil {
 		writeAppError(w, err, http.StatusInternalServerError, "Failed to update entry time")
 		return
 	}
@@ -330,14 +258,14 @@ func (h *Handler) UpdateEntrySelection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var request struct {
-		EntrySelectionInput
+		EntrySelection
 		OperationID string `json:"operationId"`
 	}
 	if !decodeEntryWrite(w, r, &request, &request.OperationID) {
 		return
 	}
 
-	if err := h.service.UpdateEntrySelection(r.Context(), claims.UserID, request.OperationID, id, request.EntrySelectionInput); err != nil {
+	if err := h.service.UpdateEntrySelection(r.Context(), claims.UserID, request.OperationID, id, request.EntrySelection); err != nil {
 		writeAppError(w, err, http.StatusInternalServerError, "Failed to update entry selection")
 		return
 	}

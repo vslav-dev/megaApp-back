@@ -37,42 +37,40 @@ func TestTimetrackRoutesCrud(t *testing.T) {
 	assertTimetrackEmptyCatalog(t, catalog)
 	assertTimetrackEmptyListData(t, assertTimetrackJSON(t, http.MethodGet, server.URL+"/api/time/entries", sessionCookie, nil, http.StatusOK))
 
-	groupID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/category-groups", sessionCookie, map[string]any{
-		"name": "Game",
+	gameID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/activities", sessionCookie, map[string]any{
+		"name":  "Game",
+		"color": "#336699",
 	}, http.StatusCreated))
-
-	optionID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/category-options", sessionCookie, map[string]any{
-		"groupId": groupID,
-		"name":    "ATS",
-	}, http.StatusCreated))
-
-	kindID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/activity-kinds", sessionCookie, map[string]any{
-		"name": "Game",
-		"groupBindings": []map[string]any{
-			{"groupId": groupID, "required": true},
-		},
-	}, http.StatusCreated))
-
-	assertTimetrackStatus(t, http.MethodPut, server.URL+"/api/time/activity-kinds/"+itoa(kindID), sessionCookie, map[string]any{
-		"name": "Game (updated)",
-		"groupBindings": []map[string]any{
-			{"groupId": groupID, "required": true},
-		},
+	assertTimetrackStatus(t, http.MethodPut, server.URL+"/api/time/activities/"+itoa(gameID), sessionCookie, map[string]any{
+		"name":  "Game (updated)",
+		"color": "#336699",
 	}, http.StatusOK)
 
-	assertTimetrackStatus(t, http.MethodPut, server.URL+"/api/time/category-groups/"+itoa(groupID), sessionCookie, map[string]any{
-		"name": "Game updated",
+	mediaID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/activities", sessionCookie, map[string]any{
+		"name":  "Media",
+		"color": "#993366",
+	}, http.StatusCreated))
+
+	atsID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/variants", sessionCookie, map[string]any{
+		"activityId": gameID,
+		"name":       "ATS",
+	}, http.StatusCreated))
+	youtubeID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/variants", sessionCookie, map[string]any{
+		"activityId":   mediaID,
+		"name":         "Youtube",
+		"isBackground": true,
+	}, http.StatusCreated))
+	assertTimetrackStatus(t, http.MethodPut, server.URL+"/api/time/variants/"+itoa(atsID), sessionCookie, map[string]any{
+		"activityId": gameID,
+		"name":       "ATS (updated)",
 	}, http.StatusOK)
 
 	createEntryBody := map[string]any{
-		"operationId":    "op-create",
-		"activityKindId": kindID,
-		"track":          "primary",
-		"startAt":        "2026-07-06T09:00:00Z",
-		"endAt":          "2026-07-06T12:00:00Z",
-		"options": []map[string]any{
-			{"groupId": groupID, "optionId": optionID},
-		},
+		"operationId":         "op-create",
+		"variantId":           atsID,
+		"backgroundVariantId": youtubeID,
+		"startAt":             "2026-07-06T09:00:00",
+		"endAt":               "2026-07-06T12:00:00",
 	}
 	entryID := decodeCreatedID(t, assertTimetrackJSON(t, http.MethodPost, server.URL+"/api/time/entries", sessionCookie, createEntryBody, http.StatusCreated))
 
@@ -87,60 +85,72 @@ func TestTimetrackRoutesCrud(t *testing.T) {
 	assertTimetrackStatus(t, http.MethodPost, server.URL+"/api/time/entries", sessionCookie, createEntryBody, http.StatusBadRequest)
 
 	assertTimetrackStatus(t, http.MethodPost, server.URL+"/api/time/entries", sessionCookie, map[string]any{
-		"operationId":    "op-overlap",
-		"activityKindId": kindID,
-		"track":          "primary",
-		"startAt":        "2026-07-06T11:00:00Z",
-		"endAt":          "2026-07-06T13:00:00Z",
-		"options": []map[string]any{
-			{"groupId": groupID, "optionId": optionID},
-		},
+		"operationId": "op-overlap",
+		"variantId":   youtubeID,
+		"startAt":     "2026-07-06T11:00:00",
+		"endAt":       "2026-07-06T13:00:00",
 	}, http.StatusConflict)
 
-	assertTimetrackStatus(t, http.MethodGet, server.URL+"/api/time/entries?start=2026-07-01T00:00:00Z", sessionCookie, nil, http.StatusOK)
+	entries := assertTimetrackJSON(t, http.MethodGet, server.URL+"/api/time/entries?start=2026-07-01T00:00:00", sessionCookie, nil, http.StatusOK)
+	assertTimetrackEntryJSON(t, entries, map[string]any{
+		"variantId":           float64(atsID),
+		"backgroundVariantId": float64(youtubeID),
+	})
 
 	assertTimetrackStatus(t, http.MethodPatch, server.URL+"/api/time/entries/"+itoa(entryID)+"/time", sessionCookie, map[string]any{
 		"operationId": "op-time",
-		"track":       "primary",
-		"startAt":     "2026-07-06T09:30:00Z",
-		"endAt":       "2026-07-06T12:30:00Z",
+		"startAt":     "2026-07-06T09:30:00",
+		"endAt":       "2026-07-06T12:30:00",
 	}, http.StatusOK)
 
 	assertTimetrackStatus(t, http.MethodPatch, server.URL+"/api/time/entries/"+itoa(entryID)+"/selection", sessionCookie, map[string]any{
-		"operationId":    "op-selection",
-		"activityKindId": kindID,
-		"options": []map[string]any{
-			{"groupId": groupID, "optionId": optionID},
-		},
+		"operationId": "op-selection",
+		"variantId":   youtubeID,
 	}, http.StatusOK)
+
+	entries = assertTimetrackJSON(t, http.MethodGet, server.URL+"/api/time/entries", sessionCookie, nil, http.StatusOK)
+	assertTimetrackEntryJSON(t, entries, map[string]any{
+		"variantId":           float64(youtubeID),
+		"backgroundVariantId": nil,
+		"startAt":             "2026-07-06T09:30:00",
+	})
+
+	// After the selection change no entry uses ATS any more, so it can be deleted.
+	assertTimetrackStatus(t, http.MethodDelete, server.URL+"/api/time/variants/"+itoa(atsID), sessionCookie, nil, http.StatusOK)
 
 	deleteEntryBody := map[string]any{"operationId": "op-delete"}
 	assertTimetrackStatus(t, http.MethodDelete, server.URL+"/api/time/entries/"+itoa(entryID), sessionCookie, deleteEntryBody, http.StatusOK)
 	// Retried delete of an already-deleted entry: replayed success, not 404.
 	assertTimetrackStatus(t, http.MethodDelete, server.URL+"/api/time/entries/"+itoa(entryID), sessionCookie, deleteEntryBody, http.StatusOK)
+	assertTimetrackStatus(t, http.MethodDelete, server.URL+"/api/time/variants/"+itoa(youtubeID), sessionCookie, nil, http.StatusOK)
+}
 
-	// The kind still binds the group — unbind first, same as the UI would
-	// require before letting the group/option be deleted.
-	assertTimetrackStatus(t, http.MethodPut, server.URL+"/api/time/activity-kinds/"+itoa(kindID), sessionCookie, map[string]any{
-		"name":          "Game (updated)",
-		"groupBindings": []map[string]any{},
-	}, http.StatusOK)
-
-	// CategoryOption/CategoryGroup are now referenced by nothing, so a hard
-	// delete of each must succeed.
-	assertTimetrackStatus(t, http.MethodDelete, server.URL+"/api/time/category-options/"+itoa(optionID), sessionCookie, nil, http.StatusOK)
-	assertTimetrackStatus(t, http.MethodDelete, server.URL+"/api/time/category-groups/"+itoa(groupID), sessionCookie, nil, http.StatusOK)
+// assertTimetrackEntryJSON checks the fields of the only entry in a GET /entries payload; a nil
+// want means the field must be JSON null, not missing.
+func assertTimetrackEntryJSON(t *testing.T, payload map[string]any, want map[string]any) {
+	t.Helper()
+	list, ok := payload["data"].([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("payload data = %#v, want one entry", payload["data"])
+	}
+	entry := list[0].(map[string]any)
+	for key, value := range want {
+		got, present := entry[key]
+		if !present || got != value {
+			t.Fatalf("entry[%q] = %#v (present %v), want %#v", key, got, present, value)
+		}
+	}
 }
 
 // assertTimetrackEmptyCatalog catches nil-slice-marshals-to-JSON-null regressions
-// across all three catalog collections.
+// across both catalog collections.
 func assertTimetrackEmptyCatalog(t *testing.T, payload map[string]any) {
 	t.Helper()
 	data, ok := payload["data"].(map[string]any)
 	if !ok {
 		t.Fatalf("payload missing data object: %+v", payload)
 	}
-	for _, key := range []string{"activityKinds", "categoryGroups", "categoryOptions"} {
+	for _, key := range []string{"activities", "variants"} {
 		if _, ok := data[key].([]any); !ok {
 			t.Fatalf("payload data[%q] = %#v (%T), want empty []any, not null", key, data[key], data[key])
 		}

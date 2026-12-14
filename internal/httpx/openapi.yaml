@@ -669,10 +669,10 @@ paths:
   /api/time/catalog:
     get:
       tags: [time]
-      summary: Activity kinds, category groups and category options in one payload
+      summary: Activities and their variants in one payload
       responses:
         '200':
-          description: '`{success: true, data: {activityKinds, categoryGroups, categoryOptions}}`'
+          description: '`{success: true, data: {activities, variants}}`'
           content:
             application/json:
               schema:
@@ -682,72 +682,59 @@ paths:
                   data:
                     type: object
                     properties:
-                      activityKinds: { type: array, items: { type: object, additionalProperties: true } }
-                      categoryGroups: { type: array, items: { type: object, additionalProperties: true } }
-                      categoryOptions: { type: array, items: { type: object, additionalProperties: true } }
-  /api/time/activity-kinds:
+                      activities: { type: array, items: { type: object, additionalProperties: true } }
+                      variants: { type: array, items: { type: object, additionalProperties: true } }
+  /api/time/activities:
     post:
       tags: [time]
-      summary: Create an activity kind
-      requestBody: { $ref: '#/components/requestBodies/TimeActivityKind' }
+      summary: Create an activity, together with its first variant named like it
+      requestBody: { $ref: '#/components/requestBodies/TimeActivity' }
       responses:
-        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer, format: int64 }
+                      variantId: { type: integer, format: int64 }
         '400': { $ref: '#/components/responses/LegacyError' }
-  /api/time/activity-kinds/{id}:
+  /api/time/activities/{id}:
     parameters:
       - { $ref: '#/components/parameters/TimeId' }
     put:
       tags: [time]
-      summary: Update an activity kind
-      requestBody: { $ref: '#/components/requestBodies/TimeActivityKind' }
+      summary: Update an activity
+      requestBody: { $ref: '#/components/requestBodies/TimeActivity' }
       responses:
         '200': { $ref: '#/components/responses/LegacyMessage' }
         '400': { $ref: '#/components/responses/LegacyError' }
-  /api/time/category-groups:
+  /api/time/variants:
     post:
       tags: [time]
-      summary: Create a category group
-      requestBody: { $ref: '#/components/requestBodies/TimeCategoryGroup' }
+      summary: Create a variant of an activity
+      requestBody: { $ref: '#/components/requestBodies/TimeVariant' }
       responses:
         '201': { $ref: '#/components/responses/LegacyCreated' }
         '400': { $ref: '#/components/responses/LegacyError' }
-  /api/time/category-groups/{id}:
+  /api/time/variants/{id}:
     parameters:
       - { $ref: '#/components/parameters/TimeId' }
     put:
       tags: [time]
-      summary: Update a category group
-      requestBody: { $ref: '#/components/requestBodies/TimeCategoryGroup' }
+      summary: Update a variant (it stays on its activity)
+      requestBody: { $ref: '#/components/requestBodies/TimeVariant' }
       responses:
         '200': { $ref: '#/components/responses/LegacyMessage' }
         '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [time]
-      summary: Delete a category group not referenced by anything
-      responses:
-        '200': { $ref: '#/components/responses/LegacyMessage' }
-        '409': { $ref: '#/components/responses/LegacyError' }
-  /api/time/category-options:
-    post:
-      tags: [time]
-      summary: Create a category option
-      requestBody: { $ref: '#/components/requestBodies/TimeCategoryOption' }
-      responses:
-        '201': { $ref: '#/components/responses/LegacyCreated' }
-        '400': { $ref: '#/components/responses/LegacyError' }
-  /api/time/category-options/{id}:
-    parameters:
-      - { $ref: '#/components/parameters/TimeId' }
-    put:
-      tags: [time]
-      summary: Update a category option
-      requestBody: { $ref: '#/components/requestBodies/TimeCategoryOption' }
-      responses:
-        '200': { $ref: '#/components/responses/LegacyMessage' }
-        '400': { $ref: '#/components/responses/LegacyError' }
-    delete:
-      tags: [time]
-      summary: Delete a category option not referenced by anything
+      summary: Delete a variant no entry references
       responses:
         '200': { $ref: '#/components/responses/LegacyMessage' }
         '409': { $ref: '#/components/responses/LegacyError' }
@@ -783,7 +770,7 @@ paths:
       - { $ref: '#/components/parameters/TimeId' }
     patch:
       tags: [time]
-      summary: Change an entry's activity kind and options (idempotent by operationId)
+      summary: Change an entry's activity, variant and background (idempotent by operationId)
       requestBody: { $ref: '#/components/requestBodies/TimeEntrySelection' }
       responses:
         '200': { $ref: '#/components/responses/LegacyMessage' }
@@ -956,45 +943,28 @@ components:
               isGift: { type: boolean }
               notes: { type: string, nullable: true }
               detailsJSON: { nullable: true, description: 'Free-form details, stored as JSON' }
-    TimeActivityKind:
+    TimeActivity:
       required: true
       content:
         application/json:
           schema:
             type: object
-            required: [name]
+            required: [name, color]
             properties:
               name: { type: string }
+              color: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }
               isArchived: { type: boolean }
-              groupBindings:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    groupId: { type: integer, format: int64 }
-                    required: { type: boolean }
-    TimeCategoryGroup:
+    TimeVariant:
       required: true
       content:
         application/json:
           schema:
             type: object
-            required: [name]
+            required: [activityId, name]
             properties:
+              activityId: { type: integer, format: int64 }
               name: { type: string }
-              kind: { type: string, enum: [area], nullable: true }
-              isArchived: { type: boolean }
-    TimeCategoryOption:
-      required: true
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [groupId, name]
-            properties:
-              groupId: { type: integer, format: int64 }
-              name: { type: string }
-              color: { type: string, nullable: true }
+              isBackground: { type: boolean, description: 'Can run alongside another entry as its background' }
               isArchived: { type: boolean }
     TimeEntryCreate:
       required: true
@@ -1002,24 +972,22 @@ components:
         application/json:
           schema:
             type: object
-            required: [operationId, activityKindId, track, startAt, endAt]
+            required: [operationId, variantId, startAt, endAt]
             properties:
               operationId: { $ref: '#/components/schemas/OperationId' }
-              activityKindId: { type: integer, format: int64 }
-              track: { type: string, enum: [primary, secondary] }
+              variantId: { type: integer, format: int64 }
+              backgroundVariantId: { type: integer, format: int64, nullable: true }
               startAt: { type: string, format: date-time }
               endAt: { type: string, format: date-time }
-              options: { $ref: '#/components/schemas/TimeEntryOptions' }
     TimeEntryTime:
       required: true
       content:
         application/json:
           schema:
             type: object
-            required: [operationId, track, startAt, endAt]
+            required: [operationId, startAt, endAt]
             properties:
               operationId: { $ref: '#/components/schemas/OperationId' }
-              track: { type: string, enum: [primary, secondary] }
               startAt: { type: string, format: date-time }
               endAt: { type: string, format: date-time }
     TimeEntrySelection:
@@ -1028,11 +996,11 @@ components:
         application/json:
           schema:
             type: object
-            required: [operationId, activityKindId]
+            required: [operationId, variantId]
             properties:
               operationId: { $ref: '#/components/schemas/OperationId' }
-              activityKindId: { type: integer, format: int64 }
-              options: { $ref: '#/components/schemas/TimeEntryOptions' }
+              variantId: { type: integer, format: int64 }
+              backgroundVariantId: { type: integer, format: int64, nullable: true }
   responses:
     Status:
       description: Status
@@ -1126,13 +1094,6 @@ components:
               success: { type: boolean }
               error: { type: string }
   schemas:
-    TimeEntryOptions:
-      type: array
-      items:
-        type: object
-        properties:
-          groupId: { type: integer, format: int64 }
-          optionId: { type: integer, format: int64 }
     Message:
       type: object
       properties:

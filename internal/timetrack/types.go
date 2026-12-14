@@ -1,103 +1,72 @@
 package timetrack
 
-type Track string
-
-const (
-	TrackPrimary   Track = "primary"
-	TrackSecondary Track = "secondary"
-)
-
-const CategoryGroupKindArea = "area"
-
-type GroupBinding struct {
-	GroupID  int64 `json:"groupId"`
-	Required bool  `json:"required"`
+type Activity struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Color      string `json:"color"`
+	IsArchived bool   `json:"isArchived"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
 }
 
-type ActivityKind struct {
-	ID            int64          `json:"id"`
-	Name          string         `json:"name"`
-	GroupBindings []GroupBinding `json:"groupBindings"`
-	IsArchived    bool           `json:"isArchived"`
-	CreatedAt     string         `json:"createdAt"`
-	UpdatedAt     string         `json:"updatedAt"`
+type Variant struct {
+	ID           int64  `json:"id"`
+	ActivityID   int64  `json:"activityId"`
+	Name         string `json:"name"`
+	IsBackground bool   `json:"isBackground"`
+	IsArchived   bool   `json:"isArchived"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
 }
 
-type CategoryGroup struct {
-	ID         int64   `json:"id"`
-	Name       string  `json:"name"`
-	Kind       *string `json:"kind"`
-	IsArchived bool    `json:"isArchived"`
-	CreatedAt  string  `json:"createdAt"`
-	UpdatedAt  string  `json:"updatedAt"`
-}
-
-type CategoryOption struct {
-	ID         int64   `json:"id"`
-	GroupID    int64   `json:"groupId"`
-	Name       string  `json:"name"`
-	Color      *string `json:"color"`
-	IsArchived bool    `json:"isArchived"`
-	CreatedAt  string  `json:"createdAt"`
-	UpdatedAt  string  `json:"updatedAt"`
-}
-
-type EntryOption struct {
-	GroupID  int64 `json:"groupId"`
-	OptionID int64 `json:"optionId"`
-}
-
+// Entry: the variant is what was done; its activity (grouping, color) comes from the variant.
 type Entry struct {
-	ID             int64         `json:"id"`
-	ActivityKindID int64         `json:"activityKindId"`
-	Track          Track         `json:"track"`
-	StartAt        string        `json:"startAt"`
-	EndAt          string        `json:"endAt"`
-	Options        []EntryOption `json:"options"`
-	CreatedAt      string        `json:"createdAt"`
-	UpdatedAt      string        `json:"updatedAt"`
+	ID                  int64  `json:"id"`
+	VariantID           int64  `json:"variantId"`
+	BackgroundVariantID *int64 `json:"backgroundVariantId"`
+	StartAt             string `json:"startAt"`
+	EndAt               string `json:"endAt"`
+	CreatedAt           string `json:"createdAt"`
+	UpdatedAt           string `json:"updatedAt"`
 }
 
 type Catalog struct {
-	ActivityKinds   []ActivityKind   `json:"activityKinds"`
-	CategoryGroups  []CategoryGroup  `json:"categoryGroups"`
-	CategoryOptions []CategoryOption `json:"categoryOptions"`
+	Activities []Activity `json:"activities"`
+	Variants   []Variant  `json:"variants"`
 }
 
-type ActivityKindInput struct {
-	Name          string         `json:"name"`
-	GroupBindings []GroupBinding `json:"groupBindings"`
-	IsArchived    bool           `json:"isArchived"`
+type ActivityInput struct {
+	Name       string `json:"name"`
+	Color      string `json:"color"`
+	IsArchived bool   `json:"isArchived"`
 }
 
-type CategoryGroupInput struct {
-	Name       string  `json:"name"`
-	Kind       *string `json:"kind"`
-	IsArchived bool    `json:"isArchived"`
+// CreatedActivity is what creating an activity makes: the activity and its first variant.
+type CreatedActivity struct {
+	ID        int64 `json:"id"`
+	VariantID int64 `json:"variantId"`
 }
 
-type CategoryOptionInput struct {
-	GroupID    int64   `json:"groupId"`
-	Name       string  `json:"name"`
-	Color      *string `json:"color"`
-	IsArchived bool    `json:"isArchived"`
+type VariantInput struct {
+	ActivityID   int64  `json:"activityId"`
+	Name         string `json:"name"`
+	IsBackground bool   `json:"isBackground"`
+	IsArchived   bool   `json:"isArchived"`
 }
 
-type EntryInput struct {
-	ActivityKindID int64         `json:"activityKindId"`
-	Track          Track         `json:"track"`
-	StartAt        string        `json:"startAt"`
-	EndAt          string        `json:"endAt"`
-	Options        []EntryOption `json:"options"`
+// EntrySelection is what the picker chooses: a variant, and optionally a background variant
+// running alongside.
+type EntrySelection struct {
+	VariantID           int64  `json:"variantId"`
+	BackgroundVariantID *int64 `json:"backgroundVariantId"`
 }
 
-type EntryTimeInput struct {
-	Track   Track  `json:"track"`
+type EntryTime struct {
 	StartAt string `json:"startAt"`
 	EndAt   string `json:"endAt"`
 }
 
-type EntrySelectionInput struct {
-	ActivityKindID int64         `json:"activityKindId"`
-	Options        []EntryOption `json:"options"`
+type EntryInput struct {
+	EntrySelection
+	EntryTime
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,207 +42,116 @@ func (s *Service) GetCatalog(ctx context.Context, userID int64) (Catalog, error)
 	return s.repo.GetCatalog(ctx, userID)
 }
 
-// ---------- ActivityKind ----------
+// ---------- Activity ----------
 
-func (s *Service) CreateActivityKind(ctx context.Context, userID int64, input ActivityKindInput) (int64, error) {
-	normalized, err := validateActivityKindInput(input)
+// CreateActivity also creates the activity's first variant, named like it: an entry is always a
+// variant, so an activity without one could never be chosen.
+func (s *Service) CreateActivity(ctx context.Context, userID int64, input ActivityInput) (CreatedActivity, error) {
+	normalized, err := validateActivityInput(input)
 	if err != nil {
-		return 0, err
+		return CreatedActivity{}, err
 	}
-	if err := s.ensureGroupsExist(ctx, userID, bindingGroupIDs(normalized.GroupBindings)); err != nil {
-		return 0, err
-	}
-	return s.repo.CreateActivityKind(ctx, userID, normalized, s.now())
-}
-
-func (s *Service) UpdateActivityKind(ctx context.Context, userID int64, id int64, input ActivityKindInput) error {
-	existing, err := s.repo.GetActivityKindByID(ctx, userID, id)
-	if err != nil {
-		return err
-	}
-	if existing == nil {
-		return legacy.NewError(legacy.ErrorKindNotFound, "ActivityKind not found")
-	}
-
-	normalized, err := validateActivityKindInput(input)
-	if err != nil {
-		return err
-	}
-	if err := s.ensureGroupsExist(ctx, userID, bindingGroupIDs(normalized.GroupBindings)); err != nil {
-		return err
-	}
-	return s.repo.UpdateActivityKind(ctx, userID, id, normalized, s.now())
-}
-
-// ---------- CategoryGroup ----------
-
-func (s *Service) CreateCategoryGroup(ctx context.Context, userID int64, input CategoryGroupInput) (int64, error) {
-	normalized, err := validateCategoryGroupInput(input)
-	if err != nil {
-		return 0, err
-	}
-	if err := s.ensureAreaUniqueness(ctx, userID, normalized, nil); err != nil {
-		return 0, err
-	}
-	return s.repo.CreateCategoryGroup(ctx, userID, normalized, s.now())
-}
-
-func (s *Service) UpdateCategoryGroup(ctx context.Context, userID int64, id int64, input CategoryGroupInput) error {
-	existing, err := s.repo.GetCategoryGroupByID(ctx, userID, id)
-	if err != nil {
-		return err
-	}
-	if existing == nil {
-		return legacy.NewError(legacy.ErrorKindNotFound, "CategoryGroup not found")
-	}
-
-	normalized, err := validateCategoryGroupInput(input)
-	if err != nil {
-		return err
-	}
-	if err := s.ensureAreaUniqueness(ctx, userID, normalized, &id); err != nil {
-		return err
-	}
-
-	// Archiving (transition false -> true) is blocked while the group is
-	// still bound to a non-archived ActivityKind — the same rule DeleteCategoryGroup
-	// enforces, since archiving is the softer half of the same "can't lose the
-	// applicability source" invariant. Re-saving an already-archived group, or
-	// editing a still-active group without archiving it, is unaffected.
-	if normalized.IsArchived && !existing.IsArchived {
-		if err := s.ensureGroupNotBoundToActiveKind(ctx, userID, id); err != nil {
+	now := s.now()
+	var created CreatedActivity
+	err = s.inWriteTx(ctx, func(tx *sql.Tx) error {
+		if created.ID, err = s.repo.CreateActivity(ctx, tx, userID, normalized, now); err != nil {
 			return err
 		}
+		created.VariantID, err = s.repo.CreateVariant(ctx, tx, userID, VariantInput{ActivityID: created.ID, Name: normalized.Name}, now)
+		return err
+	})
+	if err != nil {
+		return CreatedActivity{}, err
 	}
-
-	return s.repo.UpdateCategoryGroup(ctx, userID, id, normalized, s.now())
+	return created, nil
 }
 
-func (s *Service) DeleteCategoryGroup(ctx context.Context, userID int64, id int64) error {
-	existing, err := s.repo.GetCategoryGroupByID(ctx, userID, id)
+func (s *Service) UpdateActivity(ctx context.Context, userID int64, id int64, input ActivityInput) error {
+	if err := s.ensureActivityExists(ctx, userID, id); err != nil {
+		return err
+	}
+	normalized, err := validateActivityInput(input)
 	if err != nil {
 		return err
 	}
-	if existing == nil {
-		return legacy.NewError(legacy.ErrorKindNotFound, "CategoryGroup not found")
-	}
-
-	optionsCount, err := s.repo.CountOptionsInGroup(ctx, id)
-	if err != nil {
-		return err
-	}
-	if optionsCount > 0 {
-		return legacy.NewError(legacy.ErrorKindConflict, "CategoryGroup has options, remove or reassign them first")
-	}
-	if err := s.ensureGroupNotBoundToActiveKind(ctx, userID, id); err != nil {
-		return err
-	}
-
-	return s.repo.DeleteCategoryGroup(ctx, userID, id)
+	return s.repo.UpdateActivity(ctx, userID, id, normalized, s.now())
 }
 
-func (s *Service) ensureAreaUniqueness(ctx context.Context, userID int64, input CategoryGroupInput, excludeID *int64) error {
-	if input.Kind == nil || *input.Kind != CategoryGroupKindArea || input.IsArchived {
-		return nil
-	}
-	count, err := s.repo.CountNonArchivedAreaGroups(ctx, userID, excludeID)
+func (s *Service) ensureActivityExists(ctx context.Context, userID int64, id int64) error {
+	activity, err := s.repo.GetActivityByID(ctx, userID, id)
 	if err != nil {
 		return err
 	}
-	if count > 0 {
-		return legacy.NewError(legacy.ErrorKindConflict, "Only one non-archived kind='area' group is allowed per user")
+	if activity == nil {
+		return legacy.NewError(legacy.ErrorKindNotFound, "Activity not found")
 	}
 	return nil
 }
 
-func (s *Service) ensureGroupNotBoundToActiveKind(ctx context.Context, userID int64, groupID int64) error {
-	kinds, err := s.repo.ListActivityKinds(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, kind := range kinds {
-		if kind.IsArchived {
-			continue
-		}
-		for _, binding := range kind.GroupBindings {
-			if binding.GroupID == groupID {
-				return legacy.NewError(legacy.ErrorKindConflict, fmt.Sprintf("CategoryGroup is bound to active ActivityKind %q, unbind it first", kind.Name))
-			}
-		}
-	}
-	return nil
-}
+// ---------- Variant ----------
 
-// ---------- CategoryOption ----------
-
-func (s *Service) CreateCategoryOption(ctx context.Context, userID int64, input CategoryOptionInput) (int64, error) {
-	normalized, err := validateCategoryOptionInput(input)
+func (s *Service) CreateVariant(ctx context.Context, userID int64, input VariantInput) (int64, error) {
+	normalized, err := validateVariantInput(input)
 	if err != nil {
 		return 0, err
 	}
-	if err := s.ensureGroupExists(ctx, userID, normalized.GroupID); err != nil {
+	if err := s.ensureActivityExists(ctx, userID, normalized.ActivityID); err != nil {
 		return 0, err
 	}
-	return s.repo.CreateCategoryOption(ctx, userID, normalized, s.now())
+	var id int64
+	err = s.inWriteTx(ctx, func(tx *sql.Tx) error {
+		id, err = s.repo.CreateVariant(ctx, tx, userID, normalized, s.now())
+		return err
+	})
+	return id, err
 }
 
-func (s *Service) UpdateCategoryOption(ctx context.Context, userID int64, id int64, input CategoryOptionInput) error {
-	existing, err := s.repo.GetCategoryOptionByID(ctx, userID, id)
+func (s *Service) UpdateVariant(ctx context.Context, userID int64, id int64, input VariantInput) error {
+	existing, err := s.requireVariant(ctx, userID, id)
 	if err != nil {
 		return err
 	}
-	if existing == nil {
-		return legacy.NewError(legacy.ErrorKindNotFound, "CategoryOption not found")
-	}
-
-	normalized, err := validateCategoryOptionInput(input)
+	normalized, err := validateVariantInput(input)
 	if err != nil {
 		return err
 	}
-	if err := s.ensureGroupExists(ctx, userID, normalized.GroupID); err != nil {
-		return err
+	if normalized.ActivityID != existing.ActivityID {
+		return legacy.NewError(legacy.ErrorKindValidation, "A variant cannot move to another activity")
 	}
-	return s.repo.UpdateCategoryOption(ctx, userID, id, normalized, s.now())
+	return s.repo.UpdateVariant(ctx, userID, id, normalized, s.now())
 }
 
-func (s *Service) DeleteCategoryOption(ctx context.Context, userID int64, id int64) error {
-	existing, err := s.repo.GetCategoryOptionByID(ctx, userID, id)
+func (s *Service) DeleteVariant(ctx context.Context, userID int64, id int64) error {
+	variant, err := s.requireVariant(ctx, userID, id)
 	if err != nil {
 		return err
 	}
-	if existing == nil {
-		return legacy.NewError(legacy.ErrorKindNotFound, "CategoryOption not found")
+	siblings, err := s.repo.CountVariantsOfActivity(ctx, userID, variant.ActivityID)
+	if err != nil {
+		return err
 	}
-
-	usedCount, err := s.repo.CountEntryOptionsForOption(ctx, id)
+	if siblings <= 1 {
+		return legacy.NewError(legacy.ErrorKindConflict, "An activity keeps at least one variant: rename this one or archive the activity")
+	}
+	usedCount, err := s.repo.CountEntriesUsingVariant(ctx, id)
 	if err != nil {
 		return err
 	}
 	if usedCount > 0 {
-		return legacy.NewError(legacy.ErrorKindConflict, "CategoryOption is used by existing entries")
+		return legacy.NewError(legacy.ErrorKindConflict, "Variant is used by existing entries, archive it instead")
 	}
-
-	return s.repo.DeleteCategoryOption(ctx, userID, id)
+	return s.repo.DeleteVariant(ctx, userID, id)
 }
 
-func (s *Service) ensureGroupExists(ctx context.Context, userID int64, groupID int64) error {
-	group, err := s.repo.GetCategoryGroupByID(ctx, userID, groupID)
+func (s *Service) requireVariant(ctx context.Context, userID int64, id int64) (*Variant, error) {
+	variant, err := s.repo.GetVariantByID(ctx, userID, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if group == nil {
-		return legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("CategoryGroup %d not found", groupID))
+	if variant == nil {
+		return nil, legacy.NewError(legacy.ErrorKindNotFound, "Variant not found")
 	}
-	return nil
-}
-
-func (s *Service) ensureGroupsExist(ctx context.Context, userID int64, groupIDs []int64) error {
-	for _, groupID := range groupIDs {
-		if err := s.ensureGroupExists(ctx, userID, groupID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return variant, nil
 }
 
 // ---------- Entry ----------
@@ -262,6 +172,22 @@ func (s *Service) replayed(ctx context.Context, userID int64, operationID string
 	}
 	defer func() { _ = tx.Rollback() }()
 	return s.idempotency.Find(ctx, tx, userID, operationID)
+}
+
+// inWriteTx runs write in one transaction on the single write connection and commits it.
+func (s *Service) inWriteTx(ctx context.Context, write func(tx *sql.Tx) error) error {
+	tx, err := s.repo.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := write(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit time write: %w", err)
+	}
+	return nil
 }
 
 // recordOnce runs write and records its result under operationID in one transaction on the
@@ -300,22 +226,15 @@ func (s *Service) CreateEntry(ctx context.Context, userID int64, operationID str
 		return 0, err
 	}
 	if !found {
-		entryTime, err := validateEntryTime(input.Track, input.StartAt, input.EndAt)
+		entryTime, err := validateEntryTime(input.EntryTime)
 		if err != nil {
 			return 0, err
 		}
-		options, err := s.validateEntrySelection(ctx, userID, input.ActivityKindID, input.Options)
-		if err != nil {
+		if err := s.validateEntrySelection(ctx, userID, input.EntrySelection); err != nil {
 			return 0, err
 		}
 		resultJSON, err = s.recordOnce(ctx, userID, operationID, func(tx *sql.Tx) (any, error) {
-			id, err := s.repo.CreateEntry(ctx, tx, userID, EntryInput{
-				ActivityKindID: input.ActivityKindID,
-				Track:          entryTime.Track,
-				StartAt:        entryTime.StartAt,
-				EndAt:          entryTime.EndAt,
-				Options:        options,
-			}, s.now())
+			id, err := s.repo.CreateEntry(ctx, tx, userID, EntryInput{EntrySelection: input.EntrySelection, EntryTime: entryTime}, s.now())
 			if err != nil {
 				return nil, translateEntryWriteError(err)
 			}
@@ -333,12 +252,12 @@ func (s *Service) CreateEntry(ctx context.Context, userID int64, operationID str
 	return created.ID, nil
 }
 
-func (s *Service) UpdateEntryTime(ctx context.Context, userID int64, operationID string, entryID int64, input EntryTimeInput) error {
+func (s *Service) UpdateEntryTime(ctx context.Context, userID int64, operationID string, entryID int64, input EntryTime) error {
 	_, found, err := s.replayed(ctx, userID, operationID)
 	if err != nil || found {
 		return err
 	}
-	entryTime, err := validateEntryTime(input.Track, input.StartAt, input.EndAt)
+	entryTime, err := validateEntryTime(input)
 	if err != nil {
 		return err
 	}
@@ -354,23 +273,19 @@ func (s *Service) UpdateEntryTime(ctx context.Context, userID int64, operationID
 	return err
 }
 
-func (s *Service) UpdateEntrySelection(ctx context.Context, userID int64, operationID string, entryID int64, input EntrySelectionInput) error {
+func (s *Service) UpdateEntrySelection(ctx context.Context, userID int64, operationID string, entryID int64, input EntrySelection) error {
 	_, found, err := s.replayed(ctx, userID, operationID)
 	if err != nil || found {
 		return err
 	}
-	options, err := s.validateEntrySelection(ctx, userID, input.ActivityKindID, input.Options)
-	if err != nil {
+	if err := s.validateEntrySelection(ctx, userID, input); err != nil {
 		return err
 	}
 	if err := s.ensureEntryExists(ctx, userID, entryID); err != nil {
 		return err
 	}
 	_, err = s.recordOnce(ctx, userID, operationID, func(tx *sql.Tx) (any, error) {
-		return struct{}{}, s.repo.UpdateEntrySelection(ctx, tx, userID, entryID, EntrySelectionInput{
-			ActivityKindID: input.ActivityKindID,
-			Options:        options,
-		}, s.now())
+		return struct{}{}, s.repo.UpdateEntrySelection(ctx, tx, userID, entryID, input, s.now())
 	})
 	return err
 }
@@ -400,195 +315,100 @@ func (s *Service) ensureEntryExists(ctx context.Context, userID int64, entryID i
 	return nil
 }
 
-// validateEntrySelection enforces every semantic invariant from the plan:
-// kind exists/not archived, groups applicable to the kind, options belong to
-// their group, single option per group, required groups filled, nothing
-// archived, nothing belonging to another user.
-func (s *Service) validateEntrySelection(ctx context.Context, userID int64, activityKindID int64, options []EntryOption) ([]EntryOption, error) {
-	kind, err := s.repo.GetActivityKindByID(ctx, userID, activityKindID)
+// validateEntrySelection: the variant exists, the background variant is marked as background and
+// is not the variant itself, and nothing chosen (nor its activity) is archived. Everything is looked up by userID, so
+// another user's ids read as missing.
+func (s *Service) validateEntrySelection(ctx context.Context, userID int64, selection EntrySelection) error {
+	if selection.VariantID <= 0 {
+		return missingFieldsError("variantId")
+	}
+	if _, err := s.selectableVariant(ctx, userID, selection.VariantID); err != nil {
+		return err
+	}
+
+	if selection.BackgroundVariantID != nil {
+		if *selection.BackgroundVariantID == selection.VariantID {
+			return legacy.NewError(legacy.ErrorKindValidation, "A variant cannot be its own background")
+		}
+		background, err := s.selectableVariant(ctx, userID, *selection.BackgroundVariantID)
+		if err != nil {
+			return err
+		}
+		if !background.IsBackground {
+			return legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Variant %q is not a background variant", background.Name))
+		}
+	}
+	return nil
+}
+
+func (s *Service) selectableVariant(ctx context.Context, userID int64, id int64) (*Variant, error) {
+	variant, err := s.repo.GetVariantByID(ctx, userID, id)
 	if err != nil {
 		return nil, err
 	}
-	if kind == nil {
-		return nil, legacy.NewError(legacy.ErrorKindValidation, "ActivityKind not found")
+	if variant == nil {
+		return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Variant %d not found", id))
 	}
-	if kind.IsArchived {
-		return nil, legacy.NewError(legacy.ErrorKindValidation, "ActivityKind is archived")
+	if variant.IsArchived {
+		return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Variant %q is archived", variant.Name))
 	}
-
-	requiredByGroup := make(map[int64]bool, len(kind.GroupBindings))
-	for _, binding := range kind.GroupBindings {
-		requiredByGroup[binding.GroupID] = binding.Required
+	activity, err := s.repo.GetActivityByID(ctx, userID, variant.ActivityID)
+	if err != nil {
+		return nil, err
 	}
-
-	seenGroups := make(map[int64]struct{}, len(options))
-	normalized := make([]EntryOption, 0, len(options))
-	for _, option := range options {
-		if _, ok := requiredByGroup[option.GroupID]; !ok {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Group %d is not applicable to this ActivityKind", option.GroupID))
-		}
-		if _, duplicate := seenGroups[option.GroupID]; duplicate {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Group %d has more than one selected option", option.GroupID))
-		}
-		seenGroups[option.GroupID] = struct{}{}
-
-		group, err := s.repo.GetCategoryGroupByID(ctx, userID, option.GroupID)
-		if err != nil {
-			return nil, err
-		}
-		if group == nil {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("CategoryGroup %d not found", option.GroupID))
-		}
-		if group.IsArchived {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("CategoryGroup %q is archived", group.Name))
-		}
-
-		categoryOption, err := s.repo.GetCategoryOptionByID(ctx, userID, option.OptionID)
-		if err != nil {
-			return nil, err
-		}
-		if categoryOption == nil {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("CategoryOption %d not found", option.OptionID))
-		}
-		if categoryOption.GroupID != option.GroupID {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("CategoryOption %d does not belong to group %d", option.OptionID, option.GroupID))
-		}
-		if categoryOption.IsArchived {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("CategoryOption %q is archived", categoryOption.Name))
-		}
-
-		normalized = append(normalized, option)
+	if activity == nil || activity.IsArchived {
+		return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Activity of variant %q is archived", variant.Name))
 	}
-
-	for groupID, required := range requiredByGroup {
-		if !required {
-			continue
-		}
-		if _, ok := seenGroups[groupID]; !ok {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Required group %d is missing a selected option", groupID))
-		}
-	}
-
-	return normalized, nil
+	return variant, nil
 }
 
 func translateEntryWriteError(err error) error {
 	if errors.Is(err, ErrOverlap) {
-		return legacy.NewError(legacy.ErrorKindConflict, "Entry overlaps an existing entry on the same track")
+		return legacy.NewError(legacy.ErrorKindConflict, "Entry overlaps an existing entry")
 	}
 	return err
 }
 
-func validateEntryTime(track Track, startAt string, endAt string) (EntryTimeInput, error) {
+func validateEntryTime(input EntryTime) (EntryTime, error) {
 	var missing []string
-	if startAt == "" {
+	if input.StartAt == "" {
 		missing = append(missing, "startAt")
 	}
-	if endAt == "" {
+	if input.EndAt == "" {
 		missing = append(missing, "endAt")
 	}
 	if len(missing) > 0 {
-		return EntryTimeInput{}, missingFieldsError(missing...)
+		return EntryTime{}, missingFieldsError(missing...)
 	}
-	if !isValidTrack(track) {
-		return EntryTimeInput{}, legacy.NewError(legacy.ErrorKindValidation, "track must be one of: primary, secondary")
+	if input.EndAt <= input.StartAt {
+		return EntryTime{}, legacy.NewError(legacy.ErrorKindValidation, "endAt must be after startAt")
 	}
-	if endAt <= startAt {
-		return EntryTimeInput{}, legacy.NewError(legacy.ErrorKindValidation, "endAt must be after startAt")
-	}
-	return EntryTimeInput{Track: track, StartAt: startAt, EndAt: endAt}, nil
+	return input, nil
 }
 
-func validateActivityKindInput(input ActivityKindInput) (ActivityKindInput, error) {
+var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func validateActivityInput(input ActivityInput) (ActivityInput, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		return ActivityKindInput{}, missingFieldsError("name")
+		return ActivityInput{}, missingFieldsError("name")
 	}
-	bindings, err := normalizeGroupBindings(input.GroupBindings)
-	if err != nil {
-		return ActivityKindInput{}, err
+	if !colorPattern.MatchString(input.Color) {
+		return ActivityInput{}, legacy.NewError(legacy.ErrorKindValidation, "color must be a #RRGGBB hex value")
 	}
-	return ActivityKindInput{
-		Name:          name,
-		GroupBindings: bindings,
-		IsArchived:    input.IsArchived,
-	}, nil
+	return ActivityInput{Name: name, Color: input.Color, IsArchived: input.IsArchived}, nil
 }
 
-func normalizeGroupBindings(bindings []GroupBinding) ([]GroupBinding, error) {
-	seen := make(map[int64]struct{}, len(bindings))
-	result := make([]GroupBinding, 0, len(bindings))
-	for _, binding := range bindings {
-		if binding.GroupID <= 0 {
-			continue
-		}
-		if _, ok := seen[binding.GroupID]; ok {
-			return nil, legacy.NewError(legacy.ErrorKindValidation, fmt.Sprintf("Group %d is bound more than once", binding.GroupID))
-		}
-		seen[binding.GroupID] = struct{}{}
-		result = append(result, binding)
-	}
-	return result, nil
-}
-
-func bindingGroupIDs(bindings []GroupBinding) []int64 {
-	result := make([]int64, 0, len(bindings))
-	for _, binding := range bindings {
-		result = append(result, binding.GroupID)
-	}
-	return result
-}
-
-func validateCategoryGroupInput(input CategoryGroupInput) (CategoryGroupInput, error) {
+func validateVariantInput(input VariantInput) (VariantInput, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		return CategoryGroupInput{}, missingFieldsError("name")
+		return VariantInput{}, missingFieldsError("name")
 	}
-	kind := trimmedOrNil(input.Kind)
-	if kind != nil && *kind != CategoryGroupKindArea {
-		return CategoryGroupInput{}, legacy.NewError(legacy.ErrorKindValidation, "kind must be null or 'area'")
+	if input.ActivityID <= 0 {
+		return VariantInput{}, missingFieldsError("activityId")
 	}
-	return CategoryGroupInput{
-		Name:       name,
-		Kind:       kind,
-		IsArchived: input.IsArchived,
-	}, nil
-}
-
-func validateCategoryOptionInput(input CategoryOptionInput) (CategoryOptionInput, error) {
-	name := strings.TrimSpace(input.Name)
-	if name == "" {
-		return CategoryOptionInput{}, missingFieldsError("name")
-	}
-	if input.GroupID <= 0 {
-		return CategoryOptionInput{}, missingFieldsError("groupId")
-	}
-	return CategoryOptionInput{
-		GroupID:    input.GroupID,
-		Name:       name,
-		Color:      trimmedOrNil(input.Color),
-		IsArchived: input.IsArchived,
-	}, nil
-}
-
-func isValidTrack(track Track) bool {
-	switch track {
-	case TrackPrimary, TrackSecondary:
-		return true
-	default:
-		return false
-	}
-}
-
-func trimmedOrNil(value *string) *string {
-	if value == nil {
-		return nil
-	}
-	trimmed := strings.TrimSpace(*value)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
+	input.Name = name
+	return input, nil
 }
 
 func missingFieldsError(fields ...string) error {
