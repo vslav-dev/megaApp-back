@@ -232,8 +232,8 @@ func TestServiceDeleteVariantKeepsTheLastOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateActivity() error = %v", err)
 	}
-	if err := service.DeleteVariant(context.Background(), 1, created.VariantID); legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-		t.Fatalf("DeleteVariant(last) error = %v, want conflict", err)
+	if err := service.DeleteVariant(context.Background(), 1, created.VariantID); legacy.ErrorCodeOf(err) != ErrorCodeVariantLastOfActivity {
+		t.Fatalf("DeleteVariant(last) error = %v, want %s", err, ErrorCodeVariantLastOfActivity)
 	}
 
 	extraID := createTestVariant(t, service, 1, VariantInput{ActivityID: created.ID, Name: "Run"})
@@ -300,8 +300,8 @@ func TestServiceVariantDeleteBlockedWhileUsed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateEntry() error = %v", err)
 			}
-			if err := service.DeleteVariant(context.Background(), 1, tt.variantID(c)); legacy.ErrorKindOf(err) != legacy.ErrorKindConflict {
-				t.Fatalf("DeleteVariant() error = %v, want conflict", err)
+			if err := service.DeleteVariant(context.Background(), 1, tt.variantID(c)); legacy.ErrorCodeOf(err) != ErrorCodeVariantInUse {
+				t.Fatalf("DeleteVariant() error = %v, want %s", err, ErrorCodeVariantInUse)
 			}
 
 			if err := service.DeleteEntry(context.Background(), 1, rand.Text(), entryID); err != nil {

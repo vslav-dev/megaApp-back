@@ -15,6 +15,17 @@ import (
 	"megaapp-back/internal/platform/idempotency"
 )
 
+// Catalog errors the frontend tells apart, each with its stable code.
+const (
+	ErrorCodeVariantLastOfActivity legacy.ErrorCode = "variant_last_of_activity"
+	ErrorCodeVariantInUse          legacy.ErrorCode = "variant_in_use"
+)
+
+var (
+	errVariantLastOfActivity = legacy.NewCodedError(legacy.ErrorKindConflict, ErrorCodeVariantLastOfActivity, "An activity keeps at least one variant: rename this one or archive the activity")
+	errVariantInUse          = legacy.NewCodedError(legacy.ErrorKindConflict, ErrorCodeVariantInUse, "Variant is used by existing entries, archive it instead")
+)
+
 type Service struct {
 	repo        *Repository
 	idempotency *idempotency.Store
@@ -131,14 +142,14 @@ func (s *Service) DeleteVariant(ctx context.Context, userID int64, id int64) err
 		return err
 	}
 	if siblings <= 1 {
-		return legacy.NewError(legacy.ErrorKindConflict, "An activity keeps at least one variant: rename this one or archive the activity")
+		return errVariantLastOfActivity
 	}
 	usedCount, err := s.repo.CountEntriesUsingVariant(ctx, id)
 	if err != nil {
 		return err
 	}
 	if usedCount > 0 {
-		return legacy.NewError(legacy.ErrorKindConflict, "Variant is used by existing entries, archive it instead")
+		return errVariantInUse
 	}
 	return s.repo.DeleteVariant(ctx, userID, id)
 }

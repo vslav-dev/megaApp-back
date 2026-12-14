@@ -170,6 +170,10 @@ func WriteAppResultError(w http.ResponseWriter, err error, fallbackStatus int, f
 	writeAppError(w, err, fallbackStatus, map[string]any{"result": false, "error": ErrorMessageOf(err, fallbackMessage)})
 }
 
+func WriteAppSuccessError(w http.ResponseWriter, err error, fallbackStatus int, fallbackMessage string) {
+	writeAppError(w, err, fallbackStatus, map[string]any{"success": false, "error": ErrorMessageOf(err, fallbackMessage)})
+}
+
 // writeAppError sends the error's payload with its code added, when the error carries one.
 func writeAppError(w http.ResponseWriter, err error, fallbackStatus int, payload map[string]any) {
 	statusCode := ErrorStatusCodeOf(err, fallbackStatus)

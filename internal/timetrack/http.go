@@ -336,5 +336,5 @@ func writeError(w http.ResponseWriter, statusCode int, message string) {
 }
 
 func writeAppError(w http.ResponseWriter, err error, fallbackStatus int, fallbackMessage string) {
-	writeError(w, legacy.ErrorStatusCodeOf(err, fallbackStatus), legacy.ErrorMessageOf(err, fallbackMessage))
+	legacy.WriteAppSuccessError(w, err, fallbackStatus, fallbackMessage)
 }
