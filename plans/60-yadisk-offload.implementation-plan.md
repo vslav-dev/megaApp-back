@@ -136,3 +136,27 @@
 - Репозиторий `github.com/vslav-dev/offload` публичный: так CI потребителей не нуждается в токене и `GOPRIVATE`. Решение владельца.
 - Тег `v0.1.0`. В нём, помимо исходного кода: прогресс загрузки и обрыв по зависанию.
 - В `go.mod` убран `replace`, зависимость — `v0.1.0`, скачивается через `proxy.golang.org`. Сборка, `go vet`, `golangci-lint` (0) и тесты проходят.
+
+## Проверка на megatest (15.12.2026)
+
+- release (fast-forward) влит в develop, коммит `964d7ac`, push в develop.
+- Хук скопировал `.env.test` в `/root/megatest/.env.test`. `Deploy to TEST` прошёл успешно.
+- megatest стартовал на `964d7ac`: применены отложенные миграции 000015–000016, ingest-источники смотрят в папки `/test`, `/api/health` отдаёт 200.
+- Ручной бэкап: zip 31,2 МБ → `disk:/tech-backups/megaapp-backup-archives/test/` → сверка → локальные файлы удалены, всего 258 с.
+  - С сервера картина та же, что с Mac: файл уходит за минуту (~530 КБ/с), потом ~3 мин Яндекс держит ответ. Задержка на стороне Яндекса.
+- Перенос ingest-архивов на сервере не проверен: на megatest нет ротированных архивов, а ротация (1 ГБ / 100 МБ) удалённо не запускается. Sweep при старте прошёл без ошибок.
+- Хук срабатывал и на локальную команду `git push . release:develop`. Исправлено: хук работает только при push в `origin`.
+
+- ✅ Деплой на megatest и ручной бэкап на Диск
+- ✅ Push в release (прод) — по команде владельца
+
+## Прод (15.12.2026)
+
+- release передвинут на `964d7ac` (fast-forward), push. Хук скопировал `.env.prod` в `/root/megaback/.env.prod`; прежний файл сохранён локально для отката. `Deploy to PROD` прошёл успешно.
+- megaback стартовал на `964d7ac`, `/api/health` отдаёт 200. Источники `telemetry`, `hh-auto-otclicker`, `kaleidra` смотрят в папки `disk:/tech-backups/megaapp-<source>`.
+- Ручной бэкап: zip 32,8 МБ → `disk:/tech-backups/megaapp-backup-archives/` → сверка → локальные файлы удалены, всего 272 с.
+- Sweep при старте перенёс все 4 старых архива телеметрии (81 МБ) в `disk:/tech-backups/megaapp-telemetry/`: 4 × `offload_shipped`, `logs-archive` пуст. Ошибок и повторов нет. Бэкап и перенос шли параллельно, друг другу не мешали.
+- Источник `glimmerfall` в `data/ingest/` больше не принимает данные (снят 30.11.2026) и не в `INGEST_OFFLOAD`. Его старые файлы остаются на сервере.
+
+- ⭕ SERVERS-дока vps-31: env-файлы megaback/megatest приходят через `push-env`; бэкапы и телеметрия на Диске, не в B2
+- ⭕ Счётчики `offload_files_*` в `sumOverrides` flatline (план flatline 12)
