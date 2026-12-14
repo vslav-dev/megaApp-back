@@ -42,6 +42,17 @@ func TestWriteAppErrorsAddCodeOnlyWhenSet(t *testing.T) {
 			wantText:   "Invalid request body",
 		},
 		{
+			name: "success error with code",
+			write: func(w http.ResponseWriter, err error) {
+				WriteAppSuccessError(w, err, http.StatusInternalServerError, "")
+			},
+			err:        coded,
+			wantStatus: http.StatusConflict,
+			textField:  "error",
+			wantText:   "product is used in diary entries",
+			wantCode:   "product_in_use",
+		},
+		{
 			name: "message error with code",
 			write: func(w http.ResponseWriter, err error) {
 				WriteAppMessageError(w, err, http.StatusInternalServerError, "")

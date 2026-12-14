@@ -22,6 +22,7 @@ tags:
   - name: settings
   - name: food
   - name: money
+  - name: time
   - name: metrics
 paths:
   /api/health:
@@ -464,14 +465,14 @@ paths:
       tags: [money]
       summary: List organizations
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
     post:
       tags: [money]
       summary: Create an organization
       requestBody: { $ref: '#/components/requestBodies/MoneyOrganization' }
       responses:
-        '201': { $ref: '#/components/responses/MoneyCreated' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/organizations/{id}:
     parameters:
       - { $ref: '#/components/parameters/MoneyId' }
@@ -480,27 +481,27 @@ paths:
       summary: Update an organization
       requestBody: { $ref: '#/components/requestBodies/MoneyOrganization' }
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [money]
       summary: Delete an organization
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/currencies:
     get:
       tags: [money]
       summary: List currencies
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
     post:
       tags: [money]
       summary: Create a currency
       requestBody: { $ref: '#/components/requestBodies/MoneyCurrency' }
       responses:
-        '201': { $ref: '#/components/responses/MoneyCreated' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/currencies/{id}:
     parameters:
       - { $ref: '#/components/parameters/MoneyId' }
@@ -509,27 +510,27 @@ paths:
       summary: Update a currency
       requestBody: { $ref: '#/components/requestBodies/MoneyCurrency' }
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [money]
       summary: Delete a currency
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/categories:
     get:
       tags: [money]
       summary: List categories
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
     post:
       tags: [money]
       summary: Create a category
       requestBody: { $ref: '#/components/requestBodies/MoneyCategory' }
       responses:
-        '201': { $ref: '#/components/responses/MoneyCreated' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/categories/{id}:
     parameters:
       - { $ref: '#/components/parameters/MoneyId' }
@@ -538,27 +539,27 @@ paths:
       summary: Update a category
       requestBody: { $ref: '#/components/requestBodies/MoneyCategory' }
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [money]
       summary: Delete a category
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/accounts:
     get:
       tags: [money]
       summary: List accounts
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
     post:
       tags: [money]
       summary: Create an account
       requestBody: { $ref: '#/components/requestBodies/MoneyAccount' }
       responses:
-        '201': { $ref: '#/components/responses/MoneyCreated' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/accounts/{id}:
     parameters:
       - { $ref: '#/components/parameters/MoneyId' }
@@ -567,27 +568,27 @@ paths:
       summary: Update an account
       requestBody: { $ref: '#/components/requestBodies/MoneyAccount' }
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [money]
       summary: Delete an account
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/assets:
     get:
       tags: [money]
       summary: List assets
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
     post:
       tags: [money]
       summary: Create an asset
       requestBody: { $ref: '#/components/requestBodies/MoneyAsset' }
       responses:
-        '201': { $ref: '#/components/responses/MoneyCreated' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/assets/{id}:
     parameters:
       - { $ref: '#/components/parameters/MoneyId' }
@@ -596,20 +597,20 @@ paths:
       summary: Update an asset
       requestBody: { $ref: '#/components/requestBodies/MoneyAsset' }
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [money]
       summary: Delete an asset
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/transactions:
     get:
       tags: [money]
       summary: List transactions
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
     post:
       tags: [money]
       summary: Create a transaction, a transfer creates its twin as well
@@ -629,7 +630,7 @@ paths:
                       id: { type: integer, format: int64 }
                       twinId: { type: integer, format: int64 }
                       version: { type: integer }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/transactions/{id}:
     parameters:
       - { $ref: '#/components/parameters/MoneyId' }
@@ -650,21 +651,140 @@ paths:
                     type: object
                     properties:
                       version: { type: integer }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '400': { $ref: '#/components/responses/LegacyError' }
     delete:
       tags: [money]
       summary: Delete a transaction
       requestBody: { $ref: '#/components/requestBodies/OperationOnly' }
       responses:
-        '200': { $ref: '#/components/responses/MoneyMessage' }
-        '400': { $ref: '#/components/responses/MoneyError' }
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
   /api/money/rate-history:
     get:
       tags: [money]
       summary: Currency and asset rate history
       responses:
-        '200': { $ref: '#/components/responses/MoneyList' }
+        '200': { $ref: '#/components/responses/LegacyList' }
 
+  /api/time/catalog:
+    get:
+      tags: [time]
+      summary: Activities and their variants in one payload
+      responses:
+        '200':
+          description: '`{success: true, data: {activities, variants}}`'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      activities: { type: array, items: { type: object, additionalProperties: true } }
+                      variants: { type: array, items: { type: object, additionalProperties: true } }
+  /api/time/activities:
+    post:
+      tags: [time]
+      summary: Create an activity, together with its first variant named like it
+      requestBody: { $ref: '#/components/requestBodies/TimeActivity' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer, format: int64 }
+                      variantId: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/LegacyError' }
+  /api/time/activities/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/TimeId' }
+    put:
+      tags: [time]
+      summary: Update an activity
+      requestBody: { $ref: '#/components/requestBodies/TimeActivity' }
+      responses:
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+  /api/time/variants:
+    post:
+      tags: [time]
+      summary: Create a variant of an activity
+      requestBody: { $ref: '#/components/requestBodies/TimeVariant' }
+      responses:
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+  /api/time/variants/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/TimeId' }
+    put:
+      tags: [time]
+      summary: Update a variant (it stays on its activity)
+      requestBody: { $ref: '#/components/requestBodies/TimeVariant' }
+      responses:
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+    delete:
+      tags: [time]
+      summary: Delete a variant no entry references
+      responses:
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '409': { $ref: '#/components/responses/LegacyError' }
+  /api/time/entries:
+    get:
+      tags: [time]
+      summary: List timeline entries, optionally from a start instant
+      parameters:
+        - { name: start, in: query, required: false, schema: { type: string, format: date-time } }
+      responses:
+        '200': { $ref: '#/components/responses/LegacyList' }
+    post:
+      tags: [time]
+      summary: Create a timeline entry (idempotent by operationId)
+      requestBody: { $ref: '#/components/requestBodies/TimeEntryCreate' }
+      responses:
+        '201': { $ref: '#/components/responses/LegacyCreated' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+        '409': { $ref: '#/components/responses/LegacyError' }
+  /api/time/entries/{id}/time:
+    parameters:
+      - { $ref: '#/components/parameters/TimeId' }
+    patch:
+      tags: [time]
+      summary: Move or resize an entry (idempotent by operationId)
+      requestBody: { $ref: '#/components/requestBodies/TimeEntryTime' }
+      responses:
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+        '409': { $ref: '#/components/responses/LegacyError' }
+  /api/time/entries/{id}/selection:
+    parameters:
+      - { $ref: '#/components/parameters/TimeId' }
+    patch:
+      tags: [time]
+      summary: Change an entry's activity, variant and background (idempotent by operationId)
+      requestBody: { $ref: '#/components/requestBodies/TimeEntrySelection' }
+      responses:
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+  /api/time/entries/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/TimeId' }
+    delete:
+      tags: [time]
+      summary: Delete an entry (idempotent by operationId)
+      requestBody: { $ref: '#/components/requestBodies/OperationOnly' }
+      responses:
+        '200': { $ref: '#/components/responses/LegacyMessage' }
+        '404': { $ref: '#/components/responses/LegacyError' }
   /api/metrics/history:
     post:
       tags: [metrics]
@@ -704,6 +824,11 @@ components:
       required: true
       schema: { type: string, format: date, example: '2026-10-28' }
     MoneyId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    TimeId:
       name: id
       in: path
       required: true
@@ -818,6 +943,64 @@ components:
               isGift: { type: boolean }
               notes: { type: string, nullable: true }
               detailsJSON: { nullable: true, description: 'Free-form details, stored as JSON' }
+    TimeActivity:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, color]
+            properties:
+              name: { type: string }
+              color: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }
+              isArchived: { type: boolean }
+    TimeVariant:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [activityId, name]
+            properties:
+              activityId: { type: integer, format: int64 }
+              name: { type: string }
+              isBackground: { type: boolean, description: 'Can run alongside another entry as its background' }
+              isArchived: { type: boolean }
+    TimeEntryCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [operationId, variantId, startAt, endAt]
+            properties:
+              operationId: { $ref: '#/components/schemas/OperationId' }
+              variantId: { type: integer, format: int64 }
+              backgroundVariantId: { type: integer, format: int64, nullable: true }
+              startAt: { type: string, format: date-time }
+              endAt: { type: string, format: date-time }
+    TimeEntryTime:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [operationId, startAt, endAt]
+            properties:
+              operationId: { $ref: '#/components/schemas/OperationId' }
+              startAt: { type: string, format: date-time }
+              endAt: { type: string, format: date-time }
+    TimeEntrySelection:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [operationId, variantId]
+            properties:
+              operationId: { $ref: '#/components/schemas/OperationId' }
+              variantId: { type: integer, format: int64 }
+              backgroundVariantId: { type: integer, format: int64, nullable: true }
   responses:
     Status:
       description: Status
@@ -871,7 +1054,7 @@ components:
             properties:
               result: { type: boolean }
               error: { type: string }
-    MoneyList:
+    LegacyList:
       description: '`{success: true, data: [...]}`'
       content:
         application/json:
@@ -880,7 +1063,7 @@ components:
             properties:
               success: { type: boolean }
               data: { type: array, items: { type: object, additionalProperties: true } }
-    MoneyCreated:
+    LegacyCreated:
       description: Created
       content:
         application/json:
@@ -892,7 +1075,7 @@ components:
                 type: object
                 properties:
                   id: { type: integer, format: int64 }
-    MoneyMessage:
+    LegacyMessage:
       description: '`{success: true, message}`'
       content:
         application/json:
@@ -901,7 +1084,7 @@ components:
             properties:
               success: { type: boolean }
               message: { type: string }
-    MoneyError:
+    LegacyError:
       description: '`{success: false, error}`'
       content:
         application/json:

@@ -91,6 +91,7 @@ func unmarshalEnum[T ~string](data []byte, target *T, allowed ...T) error {
 type CoreSettings struct {
 	SelectedChapterFood  bool           `json:"selectedChapterFood"`
 	SelectedChapterMoney bool           `json:"selectedChapterMoney"`
+	SelectedChapterTime  bool           `json:"selectedChapterTime"`
 	ChartPaletteLight    *PaletteTuning `json:"chartPaletteLight"`
 	ChartPaletteDark     *PaletteTuning `json:"chartPaletteDark"`
 	Language             Language       `json:"language"`

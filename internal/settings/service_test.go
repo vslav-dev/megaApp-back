@@ -140,6 +140,7 @@ func TestPutMergesMultipleFieldsInOneCall(t *testing.T) {
 	applied, _, err := service.Put(context.Background(), userID, NamespaceCore, "op-1", rawFields(t, map[string]any{
 		"selectedChapterFood":  true,
 		"selectedChapterMoney": true,
+		"selectedChapterTime":  true,
 	}))
 	if err != nil {
 		t.Fatalf("Put() error = %v", err)
@@ -156,8 +157,8 @@ func TestPutMergesMultipleFieldsInOneCall(t *testing.T) {
 	if err := json.Unmarshal(raw, &core); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
 	}
-	if !core.SelectedChapterFood || !core.SelectedChapterMoney {
-		t.Fatal("both merged fields should be applied")
+	if !core.SelectedChapterFood || !core.SelectedChapterMoney || !core.SelectedChapterTime {
+		t.Fatal("all merged fields should be applied")
 	}
 }
 

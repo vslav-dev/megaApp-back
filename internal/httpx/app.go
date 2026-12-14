@@ -21,6 +21,7 @@ import (
 	sqliteplatform "megaapp-back/internal/platform/sqlite"
 	"megaapp-back/internal/quotes"
 	"megaapp-back/internal/settings"
+	"megaapp-back/internal/timetrack"
 	"megaapp-back/internal/ws"
 
 	"github.com/go-chi/chi/v5"
@@ -62,6 +63,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 	wsModule := buildWSModule(cfg, authModule.service, logger)
 	settingsModule := buildSettingsModule(db.Read(), db.Write(), wsModule.hub)
 	moneyModule := buildMoneyModule(db.Read(), db.Write())
+	timetrackModule := buildTimetrackModule(db.Read(), db.Write())
 	ingestModule := buildIngestModule(cfg, logger)
 	authModule.handler.SetSessionRevoker(func(sessionID string) {
 		wsModule.hub.CloseSession(sessionID, 4001, "Session revoked")
@@ -137,6 +139,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 	auth.RegisterRoutes(router, authModule.handler)
 	settings.RegisterRoutes(router, authModule.service, settingsModule.handler)
 	money.RegisterRoutes(router, authModule.service, moneyModule.handler)
+	timetrack.RegisterRoutes(router, authModule.service, timetrackModule.handler)
 	ingest.RegisterRoutes(router, authModule.service, ingestModule.handler)
 	food.RegisterRoutes(router, authModule.service, foodModule.readHandler)
 	food.RegisterWriteRoutes(router, authModule.service, foodModule.writeHandler)

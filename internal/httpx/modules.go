@@ -22,6 +22,7 @@ import (
 	"megaapp-back/internal/platform/sqlite"
 	"megaapp-back/internal/quotes"
 	"megaapp-back/internal/settings"
+	"megaapp-back/internal/timetrack"
 	"megaapp-back/internal/ws"
 )
 
@@ -43,6 +44,11 @@ type wsModule struct {
 type moneyModule struct {
 	service *money.Service
 	handler *money.Handler
+}
+
+type timetrackModule struct {
+	service *timetrack.Service
+	handler *timetrack.Handler
 }
 
 type ingestModule struct {
@@ -107,6 +113,12 @@ func buildMoneyModule(read *sql.DB, write sqlite.WriteDB) moneyModule {
 	repo := money.NewRepository(read, write)
 	service := money.NewService(repo, idempotency.NewStore(write))
 	return moneyModule{service: service, handler: money.NewHandler(service)}
+}
+
+func buildTimetrackModule(read *sql.DB, write sqlite.WriteDB) timetrackModule {
+	repo := timetrack.NewRepository(read, write)
+	service := timetrack.NewService(repo, idempotency.NewStore(write))
+	return timetrackModule{service: service, handler: timetrack.NewHandler(service)}
 }
 
 func buildQuotesModule(read *sql.DB, write sqlite.WriteDB, cfg config.Config, logger *slog.Logger, clk clockplatform.Clock, runtime *jobs.Runtime) (quotesModule, error) {

@@ -69,7 +69,7 @@ func isUndocumentedRoute(route string) bool {
 
 var (
 	specPathPattern   = regexp.MustCompile(`^  (/\S*):$`)
-	specMethodPattern = regexp.MustCompile(`^    (get|post|put|delete):$`)
+	specMethodPattern = regexp.MustCompile(`^    (get|post|put|patch|delete):$`)
 )
 
 func documentedOperations() map[string]bool {
