@@ -47,6 +47,11 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 	legacy.SetLogger(logger)
 	observer := NoopObserver{}
 
+	backupStorage, err := buildBackupStorage(cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+
 	db, err := sqliteplatform.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return nil, err
@@ -64,7 +69,6 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 	settingsModule := buildSettingsModule(db.Read(), db.Write(), wsModule.hub)
 	moneyModule := buildMoneyModule(db.Read(), db.Write())
 	timetrackModule := buildTimetrackModule(db.Read(), db.Write())
-	ingestModule := buildIngestModule(cfg, logger)
 	authModule.handler.SetSessionRevoker(func(sessionID string) {
 		wsModule.hub.CloseSession(sessionID, 4001, "Session revoked")
 	})
@@ -78,6 +82,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 		_ = db.Close()
 		return nil, err
 	}
+	ingestModule := buildIngestModule(cfg, logger, backupStorage, metricsModule.service)
 	quotesModule, err := buildQuotesModule(db.Read(), db.Write(), cfg, logger, clk, jobRuntime)
 	if err != nil {
 		_ = metricsModule.poller.Close()
@@ -87,7 +92,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 		_ = db.Close()
 		return nil, err
 	}
-	backupModule, err := buildBackupModule(db.Write(), cfg, logger, clk, jobRuntime, metricsModule.service)
+	backupModule, err := buildBackupModule(db.Write(), cfg, logger, clk, jobRuntime, metricsModule.service, backupStorage)
 	if err != nil {
 		_ = metricsModule.poller.Close()
 		_ = metricsModule.processSampler.Close()
@@ -129,6 +134,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 		}
 	}
 	jobRuntime.Start()
+	ingestModule.start()
 
 	router := chiRouter(logger, observer, cfg.MaxRequestBodyBytes, cfg.MaxMultipartBodyBytes)
 	router.Get("/api/health", HealthHandler())
@@ -173,7 +179,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clo
 		Observer:    observer,
 		DB:          db,
 		WSHub:       wsModule.hub,
-		Backgrounds: append(foodModule.backgrounds, jobRuntime, metricsModule.poller, metricsModule.processSampler, ingestModule.handler),
+		Backgrounds: append(append(foodModule.backgrounds, jobRuntime, metricsModule.poller, metricsModule.processSampler), ingestModule.backgrounds()...),
 		Handler:     router,
 		Server:      server,
 	}, nil

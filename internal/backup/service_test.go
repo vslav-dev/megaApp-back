@@ -14,6 +14,8 @@ import (
 
 	"megaapp-back/internal/platform/sqlite"
 
+	"github.com/vslav-dev/offload"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -25,62 +27,59 @@ func (c fixedClock) Now() time.Time {
 	return c.now
 }
 
-type fakeUploader struct {
+// fakeStorage is an offload.Storage that keeps the last uploaded archive.
+type fakeStorage struct {
 	mu           sync.Mutex
-	key          string
-	contentType  string
-	storageClass string
+	remotePath   string
 	archiveBytes []byte
 	err          error
 }
 
-func (u *fakeUploader) UploadFile(_ context.Context, key string, filePath string, contentType string, storageClass string) error {
+func (u *fakeStorage) Put(_ context.Context, localPath, remotePath string, _ offload.Digest) (bool, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.key = key
-	u.contentType = contentType
-	u.storageClass = storageClass
+	u.remotePath = remotePath
 	if u.err != nil {
-		return u.err
+		return false, u.err
 	}
-	data, err := os.ReadFile(filePath)
+	data, err := os.ReadFile(localPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	u.archiveBytes = data
-	return nil
+	return true, nil
 }
 
-func (u *fakeUploader) Key() string {
+func (u *fakeStorage) RemotePath() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.key
+	return u.remotePath
 }
 
 func TestServiceRunCreatesUploadsAndCleansBackup(t *testing.T) {
 	db, dbPath := openBackupTestDB(t)
 	seedBackupTestDB(t, db)
 	backupsDir := filepath.Join(t.TempDir(), "backups")
-	uploader := &fakeUploader{}
+	uploader := &fakeStorage{}
 	service := NewService(sqlite.WriteDB{DB: db}, Config{
 		DatabaseName:   "megaapp",
 		DatabaseEnv:    "test",
 		BackupsDir:     backupsDir,
 		StorageEnabled: true,
-		StorageClass:   "STANDARD_IA",
+		RemoteFolder:   "disk:/backups/megaapp",
 	}, fixedClock{now: time.Date(2026, time.July, 20, 10, 30, 0, 0, time.UTC)}, nil, uploader)
 
 	result, err := service.Run(context.Background())
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if result.UploadedKey != "megaapp-test-2026-07-20T10-30-00Z.zip" {
+	if result.UploadedKey != "disk:/backups/megaapp/megaapp-test-2026-07-20T10-30-00Z.zip" {
 		t.Fatalf("UploadedKey = %q", result.UploadedKey)
 	}
 	if !result.CleanedUp {
 		t.Fatal("CleanedUp = false, want true")
 	}
-	if uploader.key != result.UploadedKey || uploader.contentType != "application/zip" || uploader.storageClass != "STANDARD_IA" {
+	if uploader.remotePath != result.UploadedKey {
 		t.Fatalf("uploader = %+v", uploader)
 	}
 	if len(uploader.archiveBytes) == 0 {
@@ -119,7 +118,7 @@ func TestServiceRunCleansFilesAfterUploadFailure(t *testing.T) {
 		DatabaseEnv:    "test",
 		BackupsDir:     backupsDir,
 		StorageEnabled: true,
-	}, fixedClock{now: time.Date(2026, time.July, 20, 10, 30, 0, 0, time.UTC)}, nil, &fakeUploader{err: errors.New("upload failed")})
+	}, fixedClock{now: time.Date(2026, time.July, 20, 10, 30, 0, 0, time.UTC)}, nil, &fakeStorage{err: errors.New("upload failed")})
 
 	_, err := service.Run(context.Background())
 	if err == nil {
@@ -136,7 +135,7 @@ func TestServiceRunCleansFilesAfterUploadFailure(t *testing.T) {
 
 func TestServiceRejectsDisabledStorage(t *testing.T) {
 	db, _ := openBackupTestDB(t)
-	service := NewService(sqlite.WriteDB{DB: db}, Config{StorageEnabled: false}, fixedClock{now: time.Now().UTC()}, nil, &fakeUploader{})
+	service := NewService(sqlite.WriteDB{DB: db}, Config{StorageEnabled: false}, fixedClock{now: time.Now().UTC()}, nil, &fakeStorage{})
 	if _, err := service.Run(context.Background()); err == nil {
 		t.Fatal("Run() error = nil, want error")
 	}

@@ -267,7 +267,6 @@ func legacyFixtureConfig(t *testing.T, tempDir string) config.Config {
 		QuotesRetryDelay:                    time.Second,
 		QuotesRequestTimeout:                time.Second,
 		BackupJobSchedule:                   "0 2 * * *",
-		BackupOperationTimeout:              5 * time.Minute,
 		HTTPReadTimeout:                     time.Second,
 		HTTPWriteTimeout:                    2 * time.Second,
 		HTTPIdleTimeout:                     2 * time.Second,

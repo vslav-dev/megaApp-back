@@ -44,7 +44,7 @@ func startServer(t *testing.T, sources []config.IngestSource, keys []string) tes
 	t.Helper()
 	authService, session := openTestSession(t)
 	dataDir := t.TempDir()
-	handler := NewHandler(dataDir, sources, keys, quietLogger())
+	handler := NewHandler(dataDir, sources, keys, quietLogger(), nil)
 	t.Cleanup(func() { _ = handler.Close() })
 
 	router := chi.NewRouter()
@@ -497,7 +497,7 @@ func TestEachSourceRotatesAtItsOwnSize(t *testing.T) {
 
 func TestNoKeyIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	handler := NewHandler(t.TempDir(), []config.IngestSource{{Name: "ext", RotateBytes: 1 << 30}}, []string{keyOne, keyTwo}, slog.New(slog.NewTextHandler(&logs, nil)))
+	handler := NewHandler(t.TempDir(), []config.IngestSource{{Name: "ext", RotateBytes: 1 << 30}}, []string{keyOne, keyTwo}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
 	t.Cleanup(func() { _ = handler.Close() })
 	authService, _ := openTestSession(t)
 	router := chi.NewRouter()

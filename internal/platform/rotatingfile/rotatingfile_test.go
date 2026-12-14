@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func mustAppend(t *testing.T, w *Writer, lines string) {
 
 func TestAppendAccumulatesInOneActiveFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested")
-	w := New(dir, "events", 1<<20)
+	w := New(dir, "events", 1<<20, nil)
 
 	mustAppend(t, w, "one\n")
 	mustAppend(t, w, "two\n")
@@ -77,9 +78,31 @@ func TestAppendAccumulatesInOneActiveFile(t *testing.T) {
 	}
 }
 
+func TestOnArchivedGetsEveryPublishedArchive(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var published []string
+	w := New(dir, "events", 10, func(zipPath string) {
+		mu.Lock()
+		defer mu.Unlock()
+		published = append(published, zipPath)
+	})
+
+	mustAppend(t, w, "12345678")
+	mustAppend(t, w, "abc")
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	archives := glob(t, filepath.Join(ArchiveDir(dir), "events-*--*.ndjson.zip"))
+	if len(published) != 1 || len(archives) != 1 || published[0] != archives[0] {
+		t.Fatalf("published = %v, archives = %v; want the one archive reported", published, archives)
+	}
+}
+
 func TestAppendIgnoresEmptyInput(t *testing.T) {
 	dir := t.TempDir()
-	w := New(dir, "events", 10)
+	w := New(dir, "events", 10, nil)
 
 	if err := w.Append(nil); err != nil {
 		t.Fatalf("Append(nil) error = %v", err)
@@ -91,7 +114,7 @@ func TestAppendIgnoresEmptyInput(t *testing.T) {
 
 func TestRotatesBeforeTheLimitIsExceeded(t *testing.T) {
 	dir := t.TempDir()
-	w := New(dir, "events", 10)
+	w := New(dir, "events", 10, nil)
 
 	mustAppend(t, w, "12345678")
 	mustAppend(t, w, "abc")
@@ -120,10 +143,10 @@ func TestRotatesBeforeTheLimitIsExceeded(t *testing.T) {
 
 func TestResumesTheActiveFileAfterRestart(t *testing.T) {
 	dir := t.TempDir()
-	first := New(dir, "events", 20)
+	first := New(dir, "events", 20, nil)
 	mustAppend(t, first, "12345678")
 
-	second := New(dir, "events", 20)
+	second := New(dir, "events", 20, nil)
 	mustAppend(t, second, "abc")
 	mustAppend(t, second, "defghijklmnop")
 	if err := second.Close(); err != nil {
@@ -145,7 +168,7 @@ func TestArchivesAClosedFileLeftByACrash(t *testing.T) {
 	if err := os.WriteFile(orphan, []byte("left behind\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	w := New(dir, "events", 1<<20)
+	w := New(dir, "events", 1<<20, nil)
 
 	mustAppend(t, w, "fresh\n")
 	if err := w.Close(); err != nil {
@@ -166,7 +189,7 @@ func TestArchivesAClosedFileLeftByACrash(t *testing.T) {
 
 func TestRotationsInTheSameInstantKeepEveryFile(t *testing.T) {
 	dir := t.TempDir()
-	w := New(dir, "events", 5)
+	w := New(dir, "events", 5, nil)
 	w.now = fixedClock(time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC))
 
 	for _, lines := range []string{"aaaa", "bbbb", "cccc", "dddd"} {
@@ -192,12 +215,12 @@ func TestRotationsInTheSameInstantKeepEveryFile(t *testing.T) {
 
 func TestWritersWithDifferentPrefixesDoNotTouchEachOther(t *testing.T) {
 	dir := t.TempDir()
-	events := New(dir, "events", 1<<20)
-	other := New(dir, "other", 1<<20)
+	events := New(dir, "events", 1<<20, nil)
+	other := New(dir, "other", 1<<20, nil)
 
 	mustAppend(t, events, "e\n")
 	mustAppend(t, other, "o\n")
-	again := New(dir, "events", 1<<20)
+	again := New(dir, "events", 1<<20, nil)
 	mustAppend(t, again, "e2\n")
 
 	eventFiles := glob(t, filepath.Join(dir, "events-*.ndjson"))
@@ -258,7 +281,7 @@ func TestAFailedWriteLeavesNoTornLineBehind(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			w := New(dir, "events", 1<<20)
+			w := New(dir, "events", 1<<20, nil)
 			if tt.before != "" {
 				mustAppend(t, w, tt.before)
 			}
@@ -283,7 +306,7 @@ func TestAFailedWriteLeavesNoTornLineBehind(t *testing.T) {
 
 func TestAFailedWriteThatCannotBeCutBackClosesTheFile(t *testing.T) {
 	dir := t.TempDir()
-	w := New(dir, "events", 1<<20)
+	w := New(dir, "events", 1<<20, nil)
 	mustAppend(t, w, "first\n")
 	w.appendFile = tornWrite(4)
 	w.truncate = func(string, int64) error { return errors.New("read-only file system") }
@@ -316,7 +339,7 @@ func TestAppendFailsWhenTheDirectoryCannotBeCreated(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	w := New(filepath.Join(blocker, "sub"), "events", 1<<20)
+	w := New(filepath.Join(blocker, "sub"), "events", 1<<20, nil)
 
 	if err := w.Append([]byte("one\n")); err == nil {
 		t.Fatal("Append() error = nil, want an error")

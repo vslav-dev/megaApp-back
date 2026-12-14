@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -18,12 +19,21 @@ import (
 	"megaapp-back/internal/money"
 	clockplatform "megaapp-back/internal/platform/clock"
 	"megaapp-back/internal/platform/idempotency"
-	s3platform "megaapp-back/internal/platform/s3"
 	"megaapp-back/internal/platform/sqlite"
 	"megaapp-back/internal/quotes"
 	"megaapp-back/internal/settings"
 	"megaapp-back/internal/timetrack"
 	"megaapp-back/internal/ws"
+
+	"github.com/vslav-dev/offload"
+	"github.com/vslav-dev/offload/s3"
+	"github.com/vslav-dev/offload/yadisk"
+)
+
+// Offload counters, one per moved ingest archive.
+const (
+	metricOffloadShipped = "offload_files_shipped"
+	metricOffloadFailed  = "offload_files_failed"
 )
 
 type authModule struct {
@@ -52,7 +62,23 @@ type timetrackModule struct {
 }
 
 type ingestModule struct {
-	handler *ingest.Handler
+	handler   *ingest.Handler
+	offloader *offload.Offloader // nil when no source has an offload folder
+}
+
+func (m ingestModule) start() {
+	if m.offloader != nil {
+		m.offloader.Start()
+	}
+}
+
+// backgrounds closes the handler first: its last archives are still handed to the offloader,
+// which then stops (anything left is moved by the sweep after the next start).
+func (m ingestModule) backgrounds() []interface{ Close() error } {
+	if m.offloader == nil {
+		return []interface{ Close() error }{m.handler}
+	}
+	return []interface{ Close() error }{m.handler, m.offloader}
 }
 
 type quotesModule struct {
@@ -105,8 +131,53 @@ func buildWSModule(cfg config.Config, authService *auth.Service, logger *slog.Lo
 	return wsModule{hub: hub, handler: ws.NewHandler(authService, hub)}
 }
 
-func buildIngestModule(cfg config.Config, logger *slog.Logger) ingestModule {
-	return ingestModule{handler: ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger)}
+func buildIngestModule(cfg config.Config, logger *slog.Logger, storage offload.Storage, metricsRecorder *metrics.Service) ingestModule {
+	sources := ingest.OffloadSources(cfg.DataDir, cfg.IngestSources)
+	if storage == nil || len(sources) == 0 {
+		return ingestModule{handler: ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger, nil)}
+	}
+	offloader := offload.New(offload.Options{
+		Storage:    storage,
+		Sources:    sources,
+		SweepEvery: cfg.OffloadSweepInterval,
+		Logger:     logger,
+		OnResult: func(result offload.Result) {
+			switch {
+			case result.Err != nil && !errors.Is(result.Err, context.Canceled):
+				metricsRecorder.Increment(metricOffloadFailed)
+			case result.Err == nil && result.Uploaded:
+				metricsRecorder.Increment(metricOffloadShipped)
+			}
+		},
+	})
+	return ingestModule{
+		handler:   ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger, offloader.Enqueue),
+		offloader: offloader,
+	}
+}
+
+// buildBackupStorage returns the storage backups and ingest archives go to, or nil when it is disabled.
+func buildBackupStorage(cfg config.Config, logger *slog.Logger) (offload.Storage, error) {
+	if !cfg.BackupStorageEnabled {
+		return nil, nil
+	}
+	if cfg.BackupStorageProvider == config.BackupStorageProviderYadisk {
+		return yadisk.New(yadisk.Config{
+			ClientID:     cfg.YadiskClientID,
+			ClientSecret: cfg.YadiskClientSecret,
+			RefreshToken: cfg.YadiskRefreshToken,
+			Logger:       logger,
+		})
+	}
+	return s3.New(s3.Config{
+		Region:          cfg.BackupStorageRegion,
+		Bucket:          cfg.BackupStorageBucket,
+		Endpoint:        cfg.BackupStorageEndpoint,
+		ForcePathStyle:  cfg.BackupStorageForcePathStyle,
+		StorageClass:    cfg.BackupStorageClass,
+		AccessKeyID:     cfg.BackupStorageAccessKeyID,
+		SecretAccessKey: cfg.BackupStorageSecretAccessKey,
+	})
 }
 
 func buildMoneyModule(read *sql.DB, write sqlite.WriteDB) moneyModule {
@@ -150,31 +221,18 @@ func buildQuotesModule(read *sql.DB, write sqlite.WriteDB, cfg config.Config, lo
 	return quotesModule{service: service, debugHandler: quotes.NewDebugHandler(service)}, nil
 }
 
-func buildBackupModule(db sqlite.WriteDB, cfg config.Config, logger *slog.Logger, clk clockplatform.Clock, runtime *jobs.Runtime, metricsRecorder *metrics.Service) (backupModule, error) {
-	var uploader *s3platform.Client
-	if cfg.BackupStorageEnabled {
-		uploader = s3platform.NewClient(s3platform.Config{
-			Region:          cfg.BackupStorageRegion,
-			Bucket:          cfg.BackupStorageBucket,
-			Endpoint:        cfg.BackupStorageEndpoint,
-			ForcePathStyle:  cfg.BackupStorageForcePathStyle,
-			StorageClass:    cfg.BackupStorageClass,
-			AccessKeyID:     cfg.BackupStorageAccessKeyID,
-			SecretAccessKey: cfg.BackupStorageSecretAccessKey,
-		})
-	}
+func buildBackupModule(db sqlite.WriteDB, cfg config.Config, logger *slog.Logger, clk clockplatform.Clock, runtime *jobs.Runtime, metricsRecorder *metrics.Service, storage offload.Storage) (backupModule, error) {
 	service := backup.NewService(db, backup.Config{
 		DatabaseName:   cfg.DatabaseName,
 		DatabaseEnv:    cfg.AppEnv,
 		BackupsDir:     cfg.BackupsDir,
 		StorageEnabled: cfg.BackupStorageEnabled,
-		StorageClass:   cfg.BackupStorageClass,
-	}, clk, logger, uploader)
+		RemoteFolder:   cfg.BackupStorageFolder,
+	}, clk, logger, storage)
 	if cfg.BackupJobEnabled {
 		if err := runtime.Register("backup", cfg.BackupJobSchedule, func(ctx context.Context) error {
-			backupCtx, cancel := context.WithTimeout(ctx, cfg.BackupOperationTimeout)
-			defer cancel()
-			if _, err := service.Run(backupCtx); err != nil {
+			// No overall deadline: the upload aborts by itself when it stalls and is retried inside offload.
+			if _, err := service.Run(ctx); err != nil {
 				return err
 			}
 			metricsRecorder.Increment(backup.MetricJobRan)

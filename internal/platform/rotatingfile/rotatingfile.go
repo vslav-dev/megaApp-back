@@ -30,6 +30,7 @@ type Writer struct {
 	now        func() time.Time
 	appendFile func(path string, data []byte) error
 	truncate   func(path string, size int64) error
+	onArchived func(zipPath string)
 
 	active *regexp.Regexp
 	closed *regexp.Regexp
@@ -42,7 +43,8 @@ type Writer struct {
 	archiving sync.WaitGroup
 }
 
-func New(dir, prefix string, maxBytes int64) *Writer {
+// New writes into dir. onArchived (optional) is called with every archive right after it is published.
+func New(dir, prefix string, maxBytes int64, onArchived func(zipPath string)) *Writer {
 	quoted := regexp.QuoteMeta(prefix)
 	return &Writer{
 		dir:      dir,
@@ -52,6 +54,7 @@ func New(dir, prefix string, maxBytes int64) *Writer {
 
 		appendFile: appendfile.Append,
 		truncate:   os.Truncate,
+		onArchived: onArchived,
 
 		active: regexp.MustCompile(`^` + quoted + `-(` + timePattern + `)\.ndjson$`),
 		closed: regexp.MustCompile(`^` + quoted + `-` + timePattern + `--` + timePattern + `\.ndjson$`),
@@ -163,30 +166,40 @@ func (w *Writer) nextOpenedAt(previous string) string {
 
 func (w *Writer) archiveAsync(closedPath string) {
 	w.archiving.Go(func() {
-		if err := archive(closedPath); err != nil {
+		zipPath, err := archive(closedPath)
+		if err != nil {
 			slog.Error("ingest_archive_failed", "path", closedPath, "err", err)
+			return
+		}
+		if w.onArchived != nil {
+			w.onArchived(zipPath)
 		}
 	})
 }
 
-func archive(closedPath string) error {
-	archiveDir := filepath.Join(filepath.Dir(closedPath), archiveDirName)
+// ArchiveDir is where the archives of a writer on dir are published, as "*.zip" (temporary ones end in ".zip.tmp").
+func ArchiveDir(dir string) string {
+	return filepath.Join(dir, archiveDirName)
+}
+
+func archive(closedPath string) (string, error) {
+	archiveDir := ArchiveDir(filepath.Dir(closedPath))
 	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
-		return fmt.Errorf("create archive dir: %w", err)
+		return "", fmt.Errorf("create archive dir: %w", err)
 	}
 	zipPath := filepath.Join(archiveDir, filepath.Base(closedPath)+".zip")
 	tempPath := zipPath + ".tmp"
 	if err := zipFile(closedPath, tempPath); err != nil {
 		_ = os.Remove(tempPath)
-		return err
+		return "", err
 	}
 	if err := os.Rename(tempPath, zipPath); err != nil {
-		return fmt.Errorf("publish archive: %w", err)
+		return "", fmt.Errorf("publish archive: %w", err)
 	}
 	if err := os.Remove(closedPath); err != nil {
-		return fmt.Errorf("remove archived file: %w", err)
+		return "", fmt.Errorf("remove archived file: %w", err)
 	}
-	return nil
+	return zipPath, nil
 }
 
 func zipFile(srcPath, zipPath string) (err error) {

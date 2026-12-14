@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Before a push to a deploy branch, copies that stand's env file to the server, so the deploy starts with it.
+# release -> prod, develop -> test. A failed copy aborts the push.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+# Only a push to GitHub deploys; a local ref update (git push . a:b) or another remote must not touch the server.
+[ "${1:-}" = origin ] || exit 0
+cd "$(git rev-parse --show-toplevel)"
+
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue # branch deletion
+  case "$remote_ref" in
+    refs/heads/release) tools/push-env.sh prod ;;
+    refs/heads/develop) tools/push-env.sh test ;;
+  esac
+done

@@ -55,6 +55,8 @@ type Config struct {
 	BackupJobEnabled                    bool
 	BackupJobSchedule                   string
 	BackupStorageEnabled                bool
+	BackupStorageProvider               string
+	BackupStorageFolder                 string
 	BackupStorageRegion                 string
 	BackupStorageBucket                 string
 	BackupStorageEndpoint               string
@@ -62,7 +64,10 @@ type Config struct {
 	BackupStorageClass                  string
 	BackupStorageAccessKeyID            string
 	BackupStorageSecretAccessKey        string
-	BackupOperationTimeout              time.Duration
+	YadiskClientID                      string
+	YadiskClientSecret                  string
+	YadiskRefreshToken                  string
+	OffloadSweepInterval                time.Duration
 	MetricsEnabled                      bool
 	MetricsServiceKey                   string
 	FlatlineBaseURL                     string
@@ -118,6 +123,8 @@ func Load() (Config, error) {
 		BackupJobEnabled:             getBool("BACKUP_JOB_ENABLED", false),
 		BackupJobSchedule:            getString("BACKUP_JOB_SCHEDULE", "0 2 * * *"),
 		BackupStorageEnabled:         getBool("BACKUP_STORAGE_ENABLED", false),
+		BackupStorageProvider:        getString("BACKUP_STORAGE_PROVIDER", BackupStorageProviderS3),
+		BackupStorageFolder:          getString("BACKUP_STORAGE_FOLDER", ""),
 		BackupStorageRegion:          getString("BACKUP_STORAGE_REGION", ""),
 		BackupStorageBucket:          getString("BACKUP_STORAGE_BUCKET", ""),
 		BackupStorageEndpoint:        getString("BACKUP_STORAGE_ENDPOINT", ""),
@@ -125,6 +132,9 @@ func Load() (Config, error) {
 		BackupStorageClass:           getString("BACKUP_STORAGE_STORAGE_CLASS", ""),
 		BackupStorageAccessKeyID:     getString("BACKUP_STORAGE_ACCESS_KEY_ID", ""),
 		BackupStorageSecretAccessKey: getString("BACKUP_STORAGE_SECRET_ACCESS_KEY", ""),
+		YadiskClientID:               getString("YADISK_CLIENT_ID", ""),
+		YadiskClientSecret:           getString("YADISK_CLIENT_SECRET", ""),
+		YadiskRefreshToken:           getString("YADISK_REFRESH_TOKEN", ""),
 		MetricsEnabled:               getBool("METRICS_ENABLED", true),
 		MetricsServiceKey:            getString("METRICS_SERVICE_KEY", "megaapp"),
 		FlatlineBaseURL:              getString("FLATLINE_BASE_URL", ""),
@@ -311,11 +321,11 @@ func Load() (Config, error) {
 	}
 	cfg.QuotesRequestTimeout = time.Duration(quotesRequestTimeoutSeconds) * time.Second
 
-	backupOperationTimeoutSeconds, err := getInt("BACKUP_OPERATION_TIMEOUT_SECONDS", 300)
+	offloadSweepIntervalSeconds, err := getInt("OFFLOAD_SWEEP_INTERVAL_SECONDS", 600)
 	if err != nil {
 		return Config{}, fmt.Errorf("load config: %w", err)
 	}
-	cfg.BackupOperationTimeout = time.Duration(backupOperationTimeoutSeconds) * time.Second
+	cfg.OffloadSweepInterval = time.Duration(offloadSweepIntervalSeconds) * time.Second
 
 	flatlinePushTimeoutSeconds, err := getInt("FLATLINE_PUSH_TIMEOUT_SECONDS", 5)
 	if err != nil {
@@ -453,9 +463,6 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.BackupJobSchedule) == "" {
 		return fmt.Errorf("validate config: BACKUP_JOB_SCHEDULE is required")
 	}
-	if c.BackupOperationTimeout <= 0 {
-		return fmt.Errorf("validate config: BACKUP_OPERATION_TIMEOUT_SECONDS must be greater than 0")
-	}
 	if strings.TrimSpace(c.MetricsServiceKey) == "" {
 		return fmt.Errorf("validate config: METRICS_SERVICE_KEY is required")
 	}
@@ -479,18 +486,19 @@ func (c Config) Validate() error {
 	if c.BackupJobEnabled && !c.BackupStorageEnabled {
 		return fmt.Errorf("validate config: BACKUP_STORAGE_ENABLED must be true when BACKUP_JOB_ENABLED is true")
 	}
+	if c.OffloadSweepInterval <= 0 {
+		return fmt.Errorf("validate config: OFFLOAD_SWEEP_INTERVAL_SECONDS must be greater than 0")
+	}
+	if !c.BackupStorageEnabled {
+		for _, source := range c.IngestSources {
+			if source.OffloadFolder != "" {
+				return fmt.Errorf("validate config: BACKUP_STORAGE_ENABLED must be true when INGEST_OFFLOAD is set")
+			}
+		}
+	}
 	if c.BackupStorageEnabled {
-		if strings.TrimSpace(c.BackupStorageRegion) == "" {
-			return fmt.Errorf("validate config: BACKUP_STORAGE_REGION is required when backup storage is enabled")
-		}
-		if strings.TrimSpace(c.BackupStorageBucket) == "" {
-			return fmt.Errorf("validate config: BACKUP_STORAGE_BUCKET is required when backup storage is enabled")
-		}
-		if strings.TrimSpace(c.BackupStorageAccessKeyID) == "" {
-			return fmt.Errorf("validate config: BACKUP_STORAGE_ACCESS_KEY_ID is required when backup storage is enabled")
-		}
-		if strings.TrimSpace(c.BackupStorageSecretAccessKey) == "" {
-			return fmt.Errorf("validate config: BACKUP_STORAGE_SECRET_ACCESS_KEY is required when backup storage is enabled")
+		if err := c.validateBackupStorage(); err != nil {
+			return err
 		}
 	}
 	if c.HTTPReadTimeout <= 0 {
@@ -539,6 +547,40 @@ func (c Config) HTTPAddress() string {
 
 func buildDatabaseFileName(name string, env string) string {
 	return fmt.Sprintf("%s-%s.db", name, env)
+}
+
+// Backup storage providers: where backups and offloaded ingest archives go.
+const (
+	BackupStorageProviderS3     = "s3"
+	BackupStorageProviderYadisk = "yadisk"
+)
+
+func (c Config) validateBackupStorage() error {
+	switch c.BackupStorageProvider {
+	case BackupStorageProviderS3:
+		if strings.TrimSpace(c.BackupStorageRegion) == "" {
+			return fmt.Errorf("validate config: BACKUP_STORAGE_REGION is required when backup storage is enabled")
+		}
+		if strings.TrimSpace(c.BackupStorageBucket) == "" {
+			return fmt.Errorf("validate config: BACKUP_STORAGE_BUCKET is required when backup storage is enabled")
+		}
+		if strings.TrimSpace(c.BackupStorageAccessKeyID) == "" {
+			return fmt.Errorf("validate config: BACKUP_STORAGE_ACCESS_KEY_ID is required when backup storage is enabled")
+		}
+		if strings.TrimSpace(c.BackupStorageSecretAccessKey) == "" {
+			return fmt.Errorf("validate config: BACKUP_STORAGE_SECRET_ACCESS_KEY is required when backup storage is enabled")
+		}
+	case BackupStorageProviderYadisk:
+		if strings.TrimSpace(c.YadiskClientID) == "" || strings.TrimSpace(c.YadiskClientSecret) == "" || strings.TrimSpace(c.YadiskRefreshToken) == "" {
+			return fmt.Errorf("validate config: YADISK_CLIENT_ID, YADISK_CLIENT_SECRET and YADISK_REFRESH_TOKEN are required when BACKUP_STORAGE_PROVIDER is yadisk")
+		}
+		if strings.TrimSpace(c.BackupStorageFolder) == "" {
+			return fmt.Errorf("validate config: BACKUP_STORAGE_FOLDER is required when BACKUP_STORAGE_PROVIDER is yadisk")
+		}
+	default:
+		return fmt.Errorf("validate config: BACKUP_STORAGE_PROVIDER must be %s or %s, got %q", BackupStorageProviderS3, BackupStorageProviderYadisk, c.BackupStorageProvider)
+	}
+	return nil
 }
 
 func getString(key string, fallback string) string {

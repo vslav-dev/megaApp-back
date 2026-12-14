@@ -13,6 +13,7 @@ const (
 	ingestEnvPrefix  = "INGEST_"
 	ingestSourcesEnv = "INGEST_SOURCES"
 	ingestKeysEnv    = "INGEST_KEYS"
+	ingestOffloadEnv = "INGEST_OFFLOAD"
 
 	maxIngestSourceNameLength = 32
 	minIngestKeyLength        = 24
@@ -30,6 +31,8 @@ var (
 type IngestSource struct {
 	Name        string
 	RotateBytes int64
+	// OffloadFolder is the full remote folder rotated archives are moved to; empty keeps them on disk.
+	OffloadFolder string
 }
 
 func loadIngest() ([]IngestSource, []string, error) {
@@ -42,6 +45,9 @@ func loadIngest() ([]IngestSource, []string, error) {
 	}
 	keys, err := parseIngestKeys(os.Getenv(ingestKeysEnv))
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := applyIngestOffload(sources, os.Getenv(ingestOffloadEnv)); err != nil {
 		return nil, nil, err
 	}
 	return sources, keys, nil
@@ -78,6 +84,32 @@ func parseIngestSources(raw string) ([]IngestSource, error) {
 		sources = append(sources, IngestSource{Name: name, RotateBytes: rotateBytes})
 	}
 	return sources, nil
+}
+
+// applyIngestOffload reads "source=folder,source=folder": the remote folder (full path) each source's archives go to.
+func applyIngestOffload(sources []IngestSource, raw string) error {
+	seen := map[string]bool{}
+	for part := range strings.SplitSeq(raw, ",") {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			continue
+		}
+		name, folder, found := strings.Cut(entry, "=")
+		name, folder = strings.TrimSpace(name), strings.TrimSpace(folder)
+		if !found || name == "" || folder == "" {
+			return fmt.Errorf("load config: %s: %q must look like source=folder, for example telemetry=disk:/tech-backups/telemetry", ingestOffloadEnv, entry)
+		}
+		if seen[name] {
+			return fmt.Errorf("load config: %s lists %q twice", ingestOffloadEnv, name)
+		}
+		seen[name] = true
+		index := slices.IndexFunc(sources, func(source IngestSource) bool { return source.Name == name })
+		if index < 0 {
+			return fmt.Errorf("load config: %s: %q is not in %s", ingestOffloadEnv, name, ingestSourcesEnv)
+		}
+		sources[index].OffloadFolder = folder
+	}
+	return nil
 }
 
 func parseIngestKeys(raw string) ([]string, error) {
@@ -118,7 +150,7 @@ func rejectUnknownIngestVariables() error {
 	var unknown []string
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, ingestEnvPrefix) && name != ingestSourcesEnv && name != ingestKeysEnv {
+		if strings.HasPrefix(name, ingestEnvPrefix) && name != ingestSourcesEnv && name != ingestKeysEnv && name != ingestOffloadEnv {
 			unknown = append(unknown, name)
 		}
 	}
@@ -126,5 +158,5 @@ func rejectUnknownIngestVariables() error {
 		return nil
 	}
 	slices.Sort(unknown)
-	return fmt.Errorf("load config: unexpected %s: only %s and %s exist", strings.Join(unknown, ", "), ingestSourcesEnv, ingestKeysEnv)
+	return fmt.Errorf("load config: unexpected %s: only %s, %s and %s exist", strings.Join(unknown, ", "), ingestSourcesEnv, ingestKeysEnv, ingestOffloadEnv)
 }

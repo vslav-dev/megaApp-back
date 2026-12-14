@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"megaapp-back/internal/auth"
@@ -17,6 +18,7 @@ import (
 	"megaapp-back/internal/platform/rotatingfile"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/vslav-dev/offload"
 )
 
 const (
@@ -37,20 +39,50 @@ type source struct {
 	writer *rotatingfile.Writer
 }
 
-func NewHandler(dataDir string, sources []config.IngestSource, keys []string, logger *slog.Logger) *Handler {
+// NewHandler serves the configured sources. enqueue (optional) gets every published archive of a source
+// that has an offload folder, for moving it to the backup storage.
+func NewHandler(dataDir string, sources []config.IngestSource, keys []string, logger *slog.Logger, enqueue func(...offload.File)) *Handler {
 	handler := &Handler{logger: logger}
 	for _, key := range keys {
 		handler.keyHashes = append(handler.keyHashes, sha256.Sum256([]byte(key)))
 	}
 	for _, configured := range sources {
-		dir := filepath.Join(dataDir, dirName, configured.Name)
+		dir := sourceDir(dataDir, configured.Name)
+		var onArchived func(string)
+		if enqueue != nil && configured.OffloadFolder != "" {
+			folder := configured.OffloadFolder
+			onArchived = func(zipPath string) { enqueue(offload.File{Local: zipPath, Remote: folder}) }
+		}
 		handler.sources = append(handler.sources, &source{
 			name:   configured.Name,
-			writer: rotatingfile.New(dir, configured.Name, configured.RotateBytes),
+			writer: rotatingfile.New(dir, configured.Name, configured.RotateBytes, onArchived),
 		})
-		logger.Info("ingest_source_configured", "source", configured.Name, "rotateBytes", configured.RotateBytes, "dir", dir)
+		logger.Info("ingest_source_configured", "source", configured.Name, "rotateBytes", configured.RotateBytes, "dir", dir, "offloadFolder", configured.OffloadFolder)
 	}
 	return handler
+}
+
+// OffloadSources lists the published archives of every source that has an offload folder,
+// so archives missed by a restart or an outage are moved too.
+func OffloadSources(dataDir string, sources []config.IngestSource) []offload.Source {
+	var result []offload.Source
+	for _, configured := range sources {
+		if configured.OffloadFolder == "" {
+			continue
+		}
+		archiveDir := rotatingfile.ArchiveDir(sourceDir(dataDir, configured.Name))
+		result = append(result, offload.Dir(archiveDir, isPublishedArchive, configured.OffloadFolder, false))
+	}
+	return result
+}
+
+func sourceDir(dataDir, name string) string {
+	return filepath.Join(dataDir, dirName, name)
+}
+
+// isPublishedArchive accepts finished archives; ones still being written end in ".zip.tmp".
+func isPublishedArchive(name string) bool {
+	return strings.HasSuffix(name, ".zip")
 }
 
 func RegisterRoutes(router chi.Router, authService *auth.Service, handler *Handler) {

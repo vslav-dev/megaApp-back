@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func TestLoadEnvFilesUsesDotEnvWhenPresent(t *testing.T) {
+func TestLoadEnvFilesUsesDotEnvLocalWhenPresent(t *testing.T) {
 	tempDir := t.TempDir()
-	writeEnvFile(t, filepath.Join(tempDir, ".env"), "APP_ENV=prod\nAPP_PORT=3001\n")
+	writeEnvFile(t, filepath.Join(tempDir, ".env.local"), "APP_ENV=prod\nAPP_PORT=3001\n")
 	writeEnvFile(t, filepath.Join(tempDir, ".env.prod"), "APP_PORT=9999\nENV_SOURCE=prod\n")
 	unsetEnv(t, "APP_ENV", "APP_PORT", "ENV_SOURCE")
 	chdirForTest(t, tempDir)
@@ -25,7 +25,7 @@ func TestLoadEnvFilesUsesDotEnvWhenPresent(t *testing.T) {
 	}
 }
 
-func TestLoadEnvFilesFallsBackToDotEnvTestWhenDotEnvMissing(t *testing.T) {
+func TestLoadEnvFilesFallsBackToDotEnvTestWhenDotEnvLocalMissing(t *testing.T) {
 	tempDir := t.TempDir()
 	writeEnvFile(t, filepath.Join(tempDir, ".env.test"), "APP_PORT=3001\nENV_SOURCE=test\n")
 	unsetEnv(t, "APP_ENV", "APP_PORT", "ENV_SOURCE")
@@ -43,7 +43,7 @@ func TestLoadEnvFilesFallsBackToDotEnvTestWhenDotEnvMissing(t *testing.T) {
 	}
 }
 
-func TestLoadEnvFilesFallsBackToDotEnvProdWhenDotEnvAndDotEnvTestMissing(t *testing.T) {
+func TestLoadEnvFilesFallsBackToDotEnvProdWhenDotEnvLocalAndDotEnvTestMissing(t *testing.T) {
 	tempDir := t.TempDir()
 	writeEnvFile(t, filepath.Join(tempDir, ".env.prod"), "APP_PORT=3000\nENV_SOURCE=prod\n")
 	unsetEnv(t, "APP_ENV", "APP_PORT", "ENV_SOURCE")

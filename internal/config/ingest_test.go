@@ -68,6 +68,17 @@ func TestLoadIngestAcceptsValidConfigurations(t *testing.T) {
 			},
 		},
 		{
+			name: "offload folders per source",
+			env: map[string]string{
+				"INGEST_SOURCES": "telemetry:1GB,hh-auto-otclicker:100MB",
+				"INGEST_OFFLOAD": " telemetry = disk:/backups/megaapp-telemetry ",
+			},
+			wantSources: []IngestSource{
+				{Name: "telemetry", RotateBytes: 1_000_000_000, OffloadFolder: "disk:/backups/megaapp-telemetry"},
+				{Name: "hh-auto-otclicker", RotateBytes: 100_000_000},
+			},
+		},
+		{
 			name:     "several keys let a key be replaced without downtime",
 			env:      map[string]string{"INGEST_KEYS": testKeyA + " , " + testKeyB},
 			wantKeys: []string{testKeyA, testKeyB},
@@ -142,6 +153,21 @@ func TestLoadIngestRejectsMistakes(t *testing.T) {
 			name:    "unit that does not exist",
 			env:     map[string]string{"INGEST_SOURCES": "one:1TB"},
 			wantErr: `source "one"`,
+		},
+		{
+			name:    "offload entry without a folder",
+			env:     map[string]string{"INGEST_SOURCES": "one:1GB", "INGEST_OFFLOAD": "one"},
+			wantErr: "must look like source=folder",
+		},
+		{
+			name:    "offload for an unknown source",
+			env:     map[string]string{"INGEST_SOURCES": "one:1GB", "INGEST_OFFLOAD": "two=disk:/x"},
+			wantErr: `"two" is not in INGEST_SOURCES`,
+		},
+		{
+			name:    "offload source listed twice",
+			env:     map[string]string{"INGEST_SOURCES": "one:1GB", "INGEST_OFFLOAD": "one=disk:/x,one=disk:/y"},
+			wantErr: "twice",
 		},
 		{
 			name:    "key too short",

@@ -16,7 +16,7 @@ import (
 func TestDebugRouteRunsBackupJob(t *testing.T) {
 	db, _ := openBackupTestDB(t)
 	seedBackupTestDB(t, db)
-	uploader := &fakeUploader{}
+	uploader := &fakeStorage{}
 	service := NewService(sqlite.WriteDB{DB: db}, Config{
 		DatabaseName:   "megaapp",
 		DatabaseEnv:    "test",
@@ -47,10 +47,10 @@ func TestDebugRouteRunsBackupJob(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
-	for uploader.Key() == "" && time.Now().Before(deadline) {
+	for uploader.RemotePath() == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if uploader.Key() == "" {
+	if uploader.RemotePath() == "" {
 		t.Fatal("backup job did not run in background within 2s")
 	}
 }

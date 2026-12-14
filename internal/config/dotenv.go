@@ -16,8 +16,10 @@ func LoadEnvFiles() error {
 	return nil
 }
 
+// envFileCandidates: the first file found in the working directory is loaded. A developer machine
+// holds all three, so .env.local wins there; a server holds only its own file (.env.test or .env.prod).
 func envFileCandidates() []string {
-	return []string{".env", ".env.test", ".env.prod"}
+	return []string{".env.local", ".env.test", ".env.prod"}
 }
 
 func fileExists(path string) bool {

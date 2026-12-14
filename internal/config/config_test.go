@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,6 +43,8 @@ func TestLoadUsesDefaults(t *testing.T) {
 	t.Setenv("BACKUP_JOB_ENABLED", "")
 	t.Setenv("BACKUP_JOB_SCHEDULE", "")
 	t.Setenv("BACKUP_STORAGE_ENABLED", "")
+	t.Setenv("BACKUP_STORAGE_PROVIDER", "")
+	t.Setenv("BACKUP_STORAGE_FOLDER", "")
 	t.Setenv("BACKUP_STORAGE_REGION", "")
 	t.Setenv("BACKUP_STORAGE_BUCKET", "")
 	t.Setenv("BACKUP_STORAGE_ENDPOINT", "")
@@ -49,7 +52,10 @@ func TestLoadUsesDefaults(t *testing.T) {
 	t.Setenv("BACKUP_STORAGE_STORAGE_CLASS", "")
 	t.Setenv("BACKUP_STORAGE_ACCESS_KEY_ID", "")
 	t.Setenv("BACKUP_STORAGE_SECRET_ACCESS_KEY", "")
-	t.Setenv("BACKUP_OPERATION_TIMEOUT_SECONDS", "")
+	t.Setenv("YADISK_CLIENT_ID", "")
+	t.Setenv("YADISK_CLIENT_SECRET", "")
+	t.Setenv("YADISK_REFRESH_TOKEN", "")
+	t.Setenv("OFFLOAD_SWEEP_INTERVAL_SECONDS", "")
 	t.Setenv("METRICS_ENABLED", "")
 	t.Setenv("METRICS_SERVICE_KEY", "")
 	t.Setenv("FLATLINE_BASE_URL", "http://127.0.0.1:4000")
@@ -191,8 +197,11 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if cfg.BackupStorageEnabled {
 		t.Fatal("BackupStorageEnabled = true, want false")
 	}
-	if cfg.BackupOperationTimeout != 300*time.Second {
-		t.Fatalf("BackupOperationTimeout = %v, want 300s", cfg.BackupOperationTimeout)
+	if cfg.BackupStorageProvider != BackupStorageProviderS3 {
+		t.Fatalf("BackupStorageProvider = %q, want s3 (keeps existing S3 setups working)", cfg.BackupStorageProvider)
+	}
+	if cfg.OffloadSweepInterval != 600*time.Second {
+		t.Fatalf("OffloadSweepInterval = %v, want 600s", cfg.OffloadSweepInterval)
 	}
 	if !cfg.MetricsEnabled {
 		t.Fatal("MetricsEnabled = false, want true")
@@ -300,6 +309,49 @@ func TestValidateRejectsInvalidBackupConfig(t *testing.T) {
 	}
 }
 
+func TestValidateBackupStorage(t *testing.T) {
+	yadisk := func(cfg *Config) {
+		cfg.BackupStorageProvider = BackupStorageProviderYadisk
+		cfg.BackupStorageRegion, cfg.BackupStorageBucket, cfg.BackupStorageAccessKeyID, cfg.BackupStorageSecretAccessKey = "", "", "", ""
+		cfg.YadiskClientID, cfg.YadiskClientSecret, cfg.YadiskRefreshToken = "id", "secret", "refresh"
+		cfg.BackupStorageFolder = "disk:/backups/megaapp"
+	}
+	tests := []struct {
+		name    string
+		change  func(*Config)
+		wantErr string
+	}{
+		{name: "s3", change: func(*Config) {}},
+		{name: "yadisk", change: yadisk},
+		{name: "unknown provider", change: func(cfg *Config) { cfg.BackupStorageProvider = "ftp" }, wantErr: "BACKUP_STORAGE_PROVIDER must be"},
+		{name: "s3 without a bucket", change: func(cfg *Config) { cfg.BackupStorageBucket = "" }, wantErr: "BACKUP_STORAGE_BUCKET"},
+		{name: "yadisk without a refresh token", change: func(cfg *Config) { yadisk(cfg); cfg.YadiskRefreshToken = "" }, wantErr: "YADISK_REFRESH_TOKEN"},
+		{name: "yadisk without a folder", change: func(cfg *Config) { yadisk(cfg); cfg.BackupStorageFolder = "" }, wantErr: "BACKUP_STORAGE_FOLDER"},
+		{
+			name: "ingest offload without storage",
+			change: func(cfg *Config) {
+				cfg.BackupStorageEnabled = false
+				cfg.IngestSources = []IngestSource{{Name: "telemetry", RotateBytes: 1 << 30, OffloadFolder: "disk:/t"}}
+			},
+			wantErr: "INGEST_OFFLOAD",
+		},
+		{name: "zero sweep interval", change: func(cfg *Config) { cfg.OffloadSweepInterval = 0 }, wantErr: "OFFLOAD_SWEEP_INTERVAL_SECONDS"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validTestConfig()
+			tt.change(&cfg)
+			err := cfg.Validate()
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("Validate() error = %v, want nil", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("Validate() error = %v, want one mentioning %s", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestValidateRequiresFlatlineOnlyWithMetricsEnabled(t *testing.T) {
 	cfg := validTestConfig()
 	cfg.FlatlineBaseURL = ""
@@ -359,11 +411,12 @@ func validTestConfig() Config {
 		QuotesRequestTimeout:                20 * time.Second,
 		BackupJobSchedule:                   "0 2 * * *",
 		BackupStorageEnabled:                true,
+		BackupStorageProvider:               BackupStorageProviderS3,
 		BackupStorageRegion:                 "eu-north-1",
 		BackupStorageBucket:                 "bucket",
 		BackupStorageAccessKeyID:            "key",
 		BackupStorageSecretAccessKey:        "secret",
-		BackupOperationTimeout:              300 * time.Second,
+		OffloadSweepInterval:                600 * time.Second,
 		MetricsServiceKey:                   "megaapp",
 		MetricsEnabled:                      true,
 		FlatlineBaseURL:                     "http://127.0.0.1:4000",

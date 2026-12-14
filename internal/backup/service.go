@@ -15,6 +15,8 @@ import (
 	platformclock "megaapp-back/internal/platform/clock"
 	logplatform "megaapp-back/internal/platform/log"
 	"megaapp-back/internal/platform/sqlite"
+
+	"github.com/vslav-dev/offload"
 )
 
 const MetricJobRan = "backup_job_ran"
@@ -24,7 +26,8 @@ type Config struct {
 	DatabaseEnv    string
 	BackupsDir     string
 	StorageEnabled bool
-	StorageClass   string
+	// RemoteFolder is the full folder archives go to (for S3: the key prefix, empty for the bucket root).
+	RemoteFolder string
 }
 
 type RunResult struct {
@@ -34,26 +37,22 @@ type RunResult struct {
 	CleanedUp        bool   `json:"cleanedUp"`
 }
 
-type ArchiveUploader interface {
-	UploadFile(ctx context.Context, key string, filePath string, contentType string, storageClass string) error
-}
-
 type Service struct {
-	db       sqlite.WriteDB
-	cfg      Config
-	clock    platformclock.Clock
-	logger   *slog.Logger
-	uploader ArchiveUploader
+	db      sqlite.WriteDB
+	cfg     Config
+	clock   platformclock.Clock
+	logger  *slog.Logger
+	storage offload.Storage
 }
 
-func NewService(db sqlite.WriteDB, cfg Config, clk platformclock.Clock, logger *slog.Logger, uploader ArchiveUploader) *Service {
+func NewService(db sqlite.WriteDB, cfg Config, clk platformclock.Clock, logger *slog.Logger, storage offload.Storage) *Service {
 	if clk == nil {
 		clk = platformclock.NewRealClock()
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: db, cfg: cfg, clock: clk, logger: logger, uploader: uploader}
+	return &Service{db: db, cfg: cfg, clock: clk, logger: logger, storage: storage}
 }
 
 func (s *Service) Run(ctx context.Context) (result RunResult, err error) {
@@ -61,8 +60,8 @@ func (s *Service) Run(ctx context.Context) (result RunResult, err error) {
 	if !s.cfg.StorageEnabled {
 		return RunResult{}, legacy.NewError(legacy.ErrorKindValidation, "Backup storage is disabled")
 	}
-	if s.uploader == nil {
-		return RunResult{}, legacy.NewError(legacy.ErrorKindValidation, "Backup uploader is not configured")
+	if s.storage == nil {
+		return RunResult{}, legacy.NewError(legacy.ErrorKindValidation, "Backup storage is not configured")
 	}
 	if err := os.MkdirAll(s.cfg.BackupsDir, 0o755); err != nil {
 		return RunResult{}, legacy.WrapError(legacy.ErrorKindInternal, "Failed to create backups directory", err)
@@ -99,22 +98,26 @@ func (s *Service) Run(ctx context.Context) (result RunResult, err error) {
 	}
 	archiveDuration := time.Since(archiveStartedAt)
 
-	uploadedKey := filepath.Base(archivePath)
-	uploadStartedAt := time.Now()
-	if err := s.uploader.UploadFile(ctx, uploadedKey, archivePath, "application/zip", s.cfg.StorageClass); err != nil {
-		return RunResult{}, legacy.WrapError(legacy.ErrorKindExternal, "Failed to upload backup archive", err)
+	// Keep: the deferred cleanup removes the local files whether the upload worked or not;
+	// a backup can always be taken again, a failed one must not pile up on disk.
+	archive := offload.File{Local: archivePath, Remote: s.cfg.RemoteFolder, Keep: true}
+	sent := offload.Send(ctx, s.storage, archive)
+	if sent.Err != nil {
+		return RunResult{}, legacy.WrapError(legacy.ErrorKindExternal, "Failed to upload backup archive", sent.Err)
 	}
-	uploadDuration := time.Since(uploadStartedAt)
+	uploadDuration := sent.Duration
 
 	s.logger.Info("backup_completed",
 		"db_phase", logplatform.FormatDuration(dbDuration),
 		"archive_phase", logplatform.FormatDuration(archiveDuration),
 		"upload_phase", logplatform.FormatDuration(uploadDuration),
+		"remote", archive.RemotePath(),
+		"bytes", sent.Bytes,
 		"total", logplatform.FormatDuration(time.Since(runStartedAt)),
 	)
 
 	return RunResult{
-		UploadedKey:      uploadedKey,
+		UploadedKey:      archive.RemotePath(),
 		SnapshotFileName: filepath.Base(snapshotPath),
 		ArchiveFileName:  filepath.Base(archivePath),
 	}, nil
