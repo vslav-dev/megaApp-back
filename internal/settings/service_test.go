@@ -787,3 +787,73 @@ func insertSettingsTestUser(t *testing.T, db *sql.DB, username string, isAdmin b
 
 	return id
 }
+
+func TestFoodProductHistoryPresetsRoundTrip(t *testing.T) {
+	db := openSettingsTestDB(t)
+	service := newTestService(db)
+	userID := insertSettingsTestUser(t, db, "alice", false)
+	ctx := context.Background()
+
+	load := func() FoodSettings {
+		t.Helper()
+		raw, err := service.Get(ctx, userID, NamespaceFood)
+		if err != nil {
+			t.Fatalf("Get() error = %v", err)
+		}
+		var food FoodSettings
+		if err := json.Unmarshal(raw, &food); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		return food
+	}
+
+	for _, tt := range []struct {
+		name    string
+		presets []ProductHistoryPreset
+	}{
+		{name: "saved", presets: []ProductHistoryPreset{{ID: "preset", Name: "Завтраки", Products: []int64{390, 27}}}},
+		{name: "deleted", presets: []ProductHistoryPreset{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := rawFields(t, map[string]any{"productHistoryPresets": tt.presets})
+			if _, _, err := service.Put(ctx, userID, NamespaceFood, tt.name, fields); err != nil {
+				t.Fatalf("Put() error = %v", err)
+			}
+			food := load()
+			if food.ProductHistoryPresets == nil || !slices.EqualFunc(food.ProductHistoryPresets, tt.presets, func(got, want ProductHistoryPreset) bool {
+				return got.ID == want.ID && got.Name == want.Name && slices.Equal(got.Products, want.Products)
+			}) {
+				t.Fatalf("ProductHistoryPresets = %+v, want %+v", food.ProductHistoryPresets, tt.presets)
+			}
+			if food.StatsTopProductsMetric != "kcal" {
+				t.Fatalf("StatsTopProductsMetric = %q, want kcal", food.StatsTopProductsMetric)
+			}
+		})
+	}
+}
+
+func TestPutRejectsInvalidProductHistoryPresets(t *testing.T) {
+	db := openSettingsTestDB(t)
+	service := newTestService(db)
+	userID := insertSettingsTestUser(t, db, "alice", false)
+
+	for _, tt := range []struct {
+		name    string
+		presets string
+	}{
+		{name: "null item", presets: `[null]`},
+		{name: "blank name", presets: `[{"id":"a","name":" ","products":[1]}]`},
+		{name: "empty set", presets: `[{"id":"a","name":"A","products":[]}]`},
+		{name: "duplicate products", presets: `[{"id":"a","name":"A","products":[1,1]}]`},
+		{name: "unsafe product ID", presets: `[{"id":"a","name":"A","products":[9007199254740992]}]`},
+		{name: "unknown field", presets: `[{"id":"a","name":"A","products":[1],"extra":1}]`},
+		{name: "duplicate set IDs", presets: `[{"id":"a","name":"A","products":[1]},{"id":"a","name":"B","products":[2]}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := map[string]json.RawMessage{"productHistoryPresets": json.RawMessage(tt.presets)}
+			if _, _, err := service.Put(context.Background(), userID, NamespaceFood, tt.name, fields); !errors.Is(err, ErrInvalidSettingPayload) {
+				t.Fatalf("Put() error = %v, want ErrInvalidSettingPayload", err)
+			}
+		})
+	}
+}

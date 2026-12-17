@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"megaapp-back/internal/platform/idempotency"
 )
@@ -110,12 +111,63 @@ type SavedFoodStatsDateRange struct {
 	End   string `json:"end"`
 }
 
+type ProductHistoryPreset struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Products []int64 `json:"products"`
+}
+
+// ProductHistoryPresets validates itself while decoding, like the enums above, so both the
+// whitelist and the round-trip validation of Put refuse a malformed list.
+type ProductHistoryPresets []ProductHistoryPreset
+
+func (p *ProductHistoryPresets) UnmarshalJSON(data []byte) error {
+	const (
+		maxProducts   = 20 // Matches the product history endpoint.
+		maxNameLength = 80
+		maxProductID  = 1<<53 - 1 // The browser stores IDs as JavaScript numbers.
+	)
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var presets []ProductHistoryPreset
+	if err := decoder.Decode(&presets); err != nil {
+		return err
+	}
+
+	ids := make(map[string]struct{}, len(presets))
+	for _, preset := range presets {
+		name := strings.TrimSpace(preset.Name)
+		if strings.TrimSpace(preset.ID) == "" || name == "" || utf8.RuneCountInString(name) > maxNameLength {
+			return errors.New("invalid product history preset ID or name")
+		}
+		if _, exists := ids[preset.ID]; exists {
+			return errors.New("duplicate product history preset ID")
+		}
+		ids[preset.ID] = struct{}{}
+		if len(preset.Products) == 0 || len(preset.Products) > maxProducts {
+			return errors.New("invalid product history preset size")
+		}
+		products := make(map[int64]struct{}, len(preset.Products))
+		for _, id := range preset.Products {
+			_, exists := products[id]
+			if id <= 0 || id > maxProductID || exists {
+				return errors.New("invalid or duplicate product ID in product history preset")
+			}
+			products[id] = struct{}{}
+		}
+	}
+	*p = presets
+	return nil
+}
+
 type FoodSettings struct {
 	Height                   *int64                   `json:"height"`
 	StatsDateRange           *SavedFoodStatsDateRange `json:"statsDateRange"`
 	StatsTopProductsMetric   string                   `json:"statsTopProductsMetric"`
 	StatsAccordionOpenBlocks []string                 `json:"statsAccordionOpenBlocks"`
 	StatsWeightBmiBands      bool                     `json:"statsWeightBmiBands"`
+	ProductHistoryPresets    ProductHistoryPresets    `json:"productHistoryPresets"`
 }
 
 func defaultFoodSettings() *FoodSettings {
@@ -123,6 +175,7 @@ func defaultFoodSettings() *FoodSettings {
 		StatsTopProductsMetric:   "kcal",
 		StatsAccordionOpenBlocks: []string{"streak", "milestones", "charts", "topProducts"},
 		StatsWeightBmiBands:      true,
+		ProductHistoryPresets:    ProductHistoryPresets{},
 	}
 }
 
