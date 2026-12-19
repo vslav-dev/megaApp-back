@@ -1,5 +1,6 @@
 data/
 backups/
+data-fixes/*-private/
 public/images/
 .env
 .env.test
