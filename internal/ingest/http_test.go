@@ -38,20 +38,24 @@ type testServer struct {
 	dataDir string
 	handler *Handler
 	session auth.LoginResult
+	stored  *[]string // "source/stream" of every event onStored reported
 }
 
 func startServer(t *testing.T, sources []config.IngestSource, keys []string) testServer {
 	t.Helper()
 	authService, session := openTestSession(t)
 	dataDir := t.TempDir()
-	handler := NewHandler(dataDir, sources, keys, quietLogger(), nil)
+	stored := &[]string{}
+	handler := NewHandler(dataDir, sources, keys, quietLogger(), nil, func(source, stream string) {
+		*stored = append(*stored, source+"/"+stream)
+	})
 	t.Cleanup(func() { _ = handler.Close() })
 
 	router := chi.NewRouter()
 	RegisterRoutes(router, authService, handler)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
-	return testServer{url: server.URL, dataDir: dataDir, handler: handler, session: session}
+	return testServer{url: server.URL, dataDir: dataDir, handler: handler, session: session, stored: stored}
 }
 
 func defaultServer(t *testing.T) testServer {
@@ -348,6 +352,27 @@ func TestBadEventsAreRejectedOneByOneWhileTheRestIsStored(t *testing.T) {
 	}
 }
 
+func TestOnlyStoredEventsAreReportedWithTheirStream(t *testing.T) {
+	server := defaultServer(t)
+
+	status, body := server.do(t, call{
+		path: "/api/ingest/telemetry",
+		body: batchOf(
+			`{"id":"a","stream":"error","at":1,"data":{}}`,
+			`{"id":"","stream":"error","at":1,"data":{}}`,
+			`{"id":"c","stream":"app","at":1,"data":{}}`,
+		),
+		headers: withKey(keyOne),
+	})
+
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", status, body)
+	}
+	if want := []string{"telemetry/error", "telemetry/app"}; !slices.Equal(*server.stored, want) {
+		t.Fatalf("reported = %v, want %v", *server.stored, want)
+	}
+}
+
 func TestABatchOfNothingValidAnswers200AndWritesNothing(t *testing.T) {
 	server := defaultServer(t)
 
@@ -458,6 +483,9 @@ func TestAStorageFailureIs500SoTheClientKeepsItsEvents(t *testing.T) {
 	if status != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", status)
 	}
+	if len(*server.stored) != 0 {
+		t.Fatalf("reported = %v, want nothing: the client will send these events again", *server.stored)
+	}
 }
 
 func TestEachSourceRotatesAtItsOwnSize(t *testing.T) {
@@ -497,7 +525,7 @@ func TestEachSourceRotatesAtItsOwnSize(t *testing.T) {
 
 func TestNoKeyIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	handler := NewHandler(t.TempDir(), []config.IngestSource{{Name: "ext", RotateBytes: 1 << 30}}, []string{keyOne, keyTwo}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
+	handler := NewHandler(t.TempDir(), []config.IngestSource{{Name: "ext", RotateBytes: 1 << 30}}, []string{keyOne, keyTwo}, slog.New(slog.NewTextHandler(&logs, nil)), nil, nil)
 	t.Cleanup(func() { _ = handler.Close() })
 	authService, _ := openTestSession(t)
 	router := chi.NewRouter()

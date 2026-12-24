@@ -32,6 +32,7 @@ type Handler struct {
 	logger    *slog.Logger
 	keyHashes [][sha256.Size]byte
 	sources   []*source
+	onStored  func(source, stream string)
 }
 
 type source struct {
@@ -40,9 +41,10 @@ type source struct {
 }
 
 // NewHandler serves the configured sources. enqueue (optional) gets every published archive of a source
-// that has an offload folder, for moving it to the backup storage.
-func NewHandler(dataDir string, sources []config.IngestSource, keys []string, logger *slog.Logger, enqueue func(...offload.File)) *Handler {
-	handler := &Handler{logger: logger}
+// that has an offload folder, for moving it to the backup storage. onStored (optional) is called once for
+// every event written to a source's file.
+func NewHandler(dataDir string, sources []config.IngestSource, keys []string, logger *slog.Logger, enqueue func(...offload.File), onStored func(source, stream string)) *Handler {
+	handler := &Handler{logger: logger, onStored: onStored}
 	for _, key := range keys {
 		handler.keyHashes = append(handler.keyHashes, sha256.Sum256([]byte(key)))
 	}
@@ -157,7 +159,7 @@ func (h *Handler) post(s *source) http.HandlerFunc {
 			client = ""
 		}
 
-		lines, stored, rejected := encodeBatch(batch.Events, batch.Dropped, origin{
+		lines, storedStreams, rejected := encodeBatch(batch.Events, batch.Dropped, origin{
 			source:     s.name,
 			client:     client,
 			user:       user,
@@ -167,14 +169,19 @@ func (h *Handler) post(s *source) http.HandlerFunc {
 			h.logger.Warn("ingest_events_rejected", "source", s.name, "rejected", len(rejected), "firstCode", rejected[0].Code)
 		}
 
-		if stored > 0 {
+		if len(storedStreams) > 0 {
 			if err := s.writer.Append(lines); err != nil {
 				h.logger.Error("ingest_store_failed", "source", s.name, "error", err)
 				legacy.WriteDetail(w, http.StatusInternalServerError, "Failed to store events")
 				return
 			}
 		}
+		if h.onStored != nil {
+			for _, stream := range storedStreams {
+				h.onStored(s.name, stream)
+			}
+		}
 
-		legacy.WriteJSON(w, http.StatusOK, response{Received: len(batch.Events), Stored: stored, Rejected: rejected})
+		legacy.WriteJSON(w, http.StatusOK, response{Received: len(batch.Events), Stored: len(storedStreams), Rejected: rejected})
 	}
 }

@@ -65,7 +65,8 @@ type storedLine struct {
 	Data          json.RawMessage `json:"data"`
 }
 
-func encodeBatch(events []json.RawMessage, dropped int64, from origin) (lines []byte, stored int, rejected []rejection) {
+// encodeBatch turns the valid events into file lines; storedStreams holds the stream of each of them.
+func encodeBatch(events []json.RawMessage, dropped int64, from origin) (lines []byte, storedStreams []string, rejected []rejection) {
 	rejected = []rejection{}
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -82,16 +83,16 @@ func encodeBatch(events []json.RawMessage, dropped int64, from origin) (lines []
 		line.Source = from.source
 		line.Client = from.client
 		line.User = from.user
-		if stored == 0 {
+		if len(storedStreams) == 0 {
 			line.DroppedBefore = dropped
 		}
 		if err := encoder.Encode(line); err != nil {
 			rejected = append(rejected, rejection{Index: index, Code: reasonBadData, Message: "event cannot be re-encoded"})
 			continue
 		}
-		stored++
+		storedStreams = append(storedStreams, line.Stream)
 	}
-	return buffer.Bytes(), stored, rejected
+	return buffer.Bytes(), storedStreams, rejected
 }
 
 type rejectionReason struct {

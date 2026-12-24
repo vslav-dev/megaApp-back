@@ -36,6 +36,13 @@ const (
 	metricOffloadFailed  = "offload_files_failed"
 )
 
+// The web app reports its errors as events of one stream of its telemetry source; each one is counted.
+const (
+	metricFrontendErrors    = "frontend_errors"
+	frontendTelemetrySource = "telemetry"
+	frontendErrorStream     = "error"
+)
+
 type authModule struct {
 	service *auth.Service
 	handler *auth.Handler
@@ -132,9 +139,14 @@ func buildWSModule(cfg config.Config, authService *auth.Service, logger *slog.Lo
 }
 
 func buildIngestModule(cfg config.Config, logger *slog.Logger, storage offload.Storage, metricsRecorder *metrics.Service) ingestModule {
+	countFrontendErrors := func(source, stream string) {
+		if source == frontendTelemetrySource && stream == frontendErrorStream {
+			metricsRecorder.Increment(metricFrontendErrors)
+		}
+	}
 	sources := ingest.OffloadSources(cfg.DataDir, cfg.IngestSources)
 	if storage == nil || len(sources) == 0 {
-		return ingestModule{handler: ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger, nil)}
+		return ingestModule{handler: ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger, nil, countFrontendErrors)}
 	}
 	offloader := offload.New(offload.Options{
 		Storage:    storage,
@@ -151,7 +163,7 @@ func buildIngestModule(cfg config.Config, logger *slog.Logger, storage offload.S
 		},
 	})
 	return ingestModule{
-		handler:   ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger, offloader.Enqueue),
+		handler:   ingest.NewHandler(cfg.DataDir, cfg.IngestSources, cfg.IngestKeys, logger, offloader.Enqueue, countFrontendErrors),
 		offloader: offloader,
 	}
 }

@@ -46,7 +46,7 @@ func TestHandlerEnqueuesRotatedArchives(t *testing.T) {
 	var enqueued []offload.File
 	handler := NewHandler(dataDir, []config.IngestSource{
 		{Name: "telemetry", RotateBytes: 1_000_000, OffloadFolder: "disk:/backups/telemetry"},
-	}, nil, quietLogger(), func(files ...offload.File) { enqueued = append(enqueued, files...) })
+	}, nil, quietLogger(), func(files ...offload.File) { enqueued = append(enqueued, files...) }, nil)
 
 	writer := handler.sources[0].writer
 	line := make([]byte, 600_000)

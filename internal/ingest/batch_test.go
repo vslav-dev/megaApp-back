@@ -45,8 +45,8 @@ func TestEncodeBatchStoresValidEventsWithServerFields(t *testing.T) {
 		`{"id":"s:1","stream":"app","at":1790829406415,"data":{"operation":"app.route_ready","elapsedMs":12}}`,
 	), 0, testOrigin())
 
-	if stored != 1 || len(rejected) != 0 {
-		t.Fatalf("stored = %d, rejected = %v; want 1 and none", stored, rejected)
+	if len(stored) != 1 || len(rejected) != 0 {
+		t.Fatalf("stored = %v, rejected = %v; want 1 and none", stored, rejected)
 	}
 	decoded := decodeLines(t, lines)
 	if len(decoded) != 1 {
@@ -142,8 +142,8 @@ func TestEncodeBatchRejectsEachBadEventAloneAndKeepsTheRest(t *testing.T) {
 
 			lines, stored, rejected := encodeBatch(raw(good, tt.event, good), 0, testOrigin())
 
-			if stored != 2 {
-				t.Fatalf("stored = %d, want 2: a bad event must not cost the good ones their place", stored)
+			if len(stored) != 2 {
+				t.Fatalf("stored = %v, want 2: a bad event must not cost the good ones their place", stored)
 			}
 			if len(rejected) != 1 || rejected[0].Index != 1 || rejected[0].Code != tt.wantCode || rejected[0].Message == "" {
 				t.Fatalf("rejected = %+v, want one rejection of index 1 with code %q and a message", rejected, tt.wantCode)
@@ -162,8 +162,8 @@ func TestEncodeBatchStampsDroppedOnTheFirstStoredEventOnly(t *testing.T) {
 		`{"id":"two","stream":"s","at":2,"data":{}}`,
 	), 3, testOrigin())
 
-	if stored != 2 || len(rejected) != 1 {
-		t.Fatalf("stored = %d, rejected = %v; want 2 and one", stored, rejected)
+	if len(stored) != 2 || len(rejected) != 1 {
+		t.Fatalf("stored = %v, rejected = %v; want 2 and one", stored, rejected)
 	}
 	decoded := decodeLines(t, lines)
 	if decoded[0]["droppedBefore"] != float64(3) {
@@ -179,8 +179,8 @@ func TestEncodeBatchWritesOneLinePerEventWhateverTheClientsFormatting(t *testing
 		"{\n  \"id\": \"a\",\n  \"stream\": \"s\",\n  \"at\": 1,\n  \"data\": {\n    \"note\": \"line one\\nline two <b> & more\"\n  }\n}",
 	), 0, testOrigin())
 
-	if stored != 1 {
-		t.Fatalf("stored = %d, want 1", stored)
+	if len(stored) != 1 {
+		t.Fatalf("stored = %v, want 1", stored)
 	}
 	if got := bytes.Count(lines, []byte("\n")); got != 1 || !bytes.HasSuffix(lines, []byte("\n")) {
 		t.Fatalf("stored %d newlines in %q, want exactly one, at the end", got, lines)
@@ -193,7 +193,7 @@ func TestEncodeBatchWritesOneLinePerEventWhateverTheClientsFormatting(t *testing
 func TestEncodeBatchOfNothingValidProducesNoLines(t *testing.T) {
 	lines, stored, rejected := encodeBatch(raw(`null`, `{}`), 0, testOrigin())
 
-	if len(lines) != 0 || stored != 0 || len(rejected) != 2 {
-		t.Fatalf("lines = %q, stored = %d, rejected = %v; want nothing stored and two rejections", lines, stored, rejected)
+	if len(lines) != 0 || len(stored) != 0 || len(rejected) != 2 {
+		t.Fatalf("lines = %q, stored = %v, rejected = %v; want nothing stored and two rejections", lines, stored, rejected)
 	}
 }
