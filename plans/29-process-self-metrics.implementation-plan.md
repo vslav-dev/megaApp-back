@@ -22,7 +22,7 @@
 - `Service.Increment`/`Flush` — in-memory счётчики бизнес-событий, минутный аккумулятор, без сети.
 - `Exporter.FlushAndPush(ctx, bucket, points)` — тот же outbox+ack+retry паттерн (NDJSON + ack-файл), пушит в Flatline `POST /api/metrics/snapshots` под `cfg.MetricsServiceKey` (`megaapp`/`megaapp-test`).
 - Вызывается **из одной cron-джобы** (`"* * * * *"`, `internal/httpx/modules.go:buildMetricsModule`) — `Exporter` не потокобезопасен, у него один вызывающий.
-- Такой же паттерн (Increment/Flush + outbox-экспортёр) уже независимо реализован в `spread-capture-bot-v3/v4`, `cycle-books-fetcher-bot`, `live-books-fetcher-bot`, `sozvon-konspekt` — все на Go, все с собственной копией архитектуры (проектное правило: без общей библиотеки между независимыми Go-модулями, копируется архитектура, не код — см. `flatline/plans/00-FLATLINE-ARCHITECTURE.design-doc.md`, 3.3a).
+- Такой же паттерн (Increment/Flush + outbox-экспортёр) уже независимо реализован в `spread-capture-bot-v3/v4`, `cycle-books-fetcher-bot`, `live-books-fetcher-bot`, `sozvon-konspekt` — все на Go, все с собственной копией архитектуры (проектное правило: без общей библиотеки между независимыми Go-модулями, копируется архитектура, не код — см. `flatline/plans/01-flatline-architecture.design-doc.md`, 3.3a).
 
 ### Фронт (`megaapp-front/src/app/shared/metrics-catalog*.ts`)
 - Каталог метрик — per-service файл (`metrics-catalog.megaapp.ts`, `.spread-capture-bot-v4.ts` и т.д.), плюс отдельный `metrics-catalog.hardware.ts`, применяемый ко всем `hardware:*` сервисам по префиксу.

@@ -1,6 +1,6 @@
 # Flatline Migration — Implementation Plan (Backend)
 
-Общая архитектура и контракты — [`FLATLINE-ARCHITECTURE.design-doc.md`](/Users/user/code/flatline/FLATLINE-ARCHITECTURE.design-doc.md) (разделы 3.1–3.9, план катовера — раздел 5). Здесь — конкретно по коду `megaapp-back`: что меняется, что удаляется, что остаётся как есть.
+Общая архитектура и контракты — [`01-flatline-architecture.design-doc.md`](/Users/user/code/flatline/plans/01-flatline-architecture.design-doc.md) (разделы 3.1–3.9, план катовера — раздел 5). Здесь — конкретно по коду `megaapp-back`: что меняется, что удаляется, что остаётся как есть.
 
 Flatline (Этап 1, core) уже развёрнут и работает — см. [`flatline-server-deploy-guide.md`](/Users/user/code/SERVERS/flatline-server-deploy-guide.md). Этот план — Этап 2 со стороны `megaapp-back`: метрики самого приложения уходят в Flatline тем же контрактом, что уже использует `spread-capture-bot-v3`, а локальное хранение/раздача метрик в `megaapp-back` выпиливается.
 
@@ -204,7 +204,7 @@ Severity (`ok`/`warn`/`error`) теперь считает фронт из `metr
 
 ## Связь с планом катовера
 
-Код этого плана должен быть полностью готов, протестирован и задеплоен **до** шага 3 раздела 5 `FLATLINE-ARCHITECTURE.design-doc.md` («Обновить и перезапустить `megaapp-back`»). Шаги 4–8 того же раздела (снэпшот, выгрузка в NDJSON, импорт в Flatline, сверка, миграция `000004`) выполняются после деплоя этого плана и подтверждённой стабильности.
+Код этого плана должен быть полностью готов, протестирован и задеплоен **до** шага 3 раздела 5 `01-flatline-architecture.design-doc.md` («Обновить и перезапустить `megaapp-back`»). Шаги 4–8 того же раздела (снэпшот, выгрузка в NDJSON, импорт в Flatline, сверка, миграция `000004`) выполняются после деплоя этого плана и подтверждённой стабильности.
 
 Отдельно для тестового smoke-run:
 

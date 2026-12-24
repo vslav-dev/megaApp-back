@@ -18,7 +18,7 @@ type ScopeEntry struct {
 // independent of granularity. Copied, not imported: these two services don't
 // share Go code, only the wire contract, matching the "copy architecture, not
 // code" convention already used for producers — see
-// flatline/plans/00-FLATLINE-ARCHITECTURE.design-doc.md §3.3a.
+// flatline/plans/01-flatline-architecture.design-doc.md §3.3a.
 type scopeKey struct {
 	service    string
 	metricName string
