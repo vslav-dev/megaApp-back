@@ -160,6 +160,32 @@ func granularityToWire(g string) wire.Granularity {
 	}
 }
 
+// Catalog fetches the description of every metric for the browser. The status is 200, or 304 when
+// ifNoneMatch (the ETag the browser already has, may be empty) is still the current version. The
+// caller owns resp.Body, as with History.
+func (c *FlatlineClient) Catalog(ctx context.Context, ifNoneMatch string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/metrics/catalog", nil)
+	if err != nil {
+		return nil, fmt.Errorf("build flatline catalog request: %w", err)
+	}
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("send flatline catalog request: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotModified {
+		defer resp.Body.Close()
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, fmt.Errorf("flatline catalog status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	return resp, nil
+}
+
 type historyRequestBody struct {
 	MinuteSince int64        `json:"minuteSince"`
 	HourSince   int64        `json:"hourSince"`
@@ -173,7 +199,7 @@ type historyRequestBody struct {
 // plans/32-metrics-history-scope-filter.implementation-plan.md §3.1.
 //
 // Returns Flatline's raw response on success for the caller to stream
-// through unread (see HistoryHandler.History) — the binary wire payload
+// through unread (see Handler.History) — the binary wire payload
 // never needs decoding in megaapp-back, only in the browser. On success the
 // caller owns resp.Body and must close it; on error the body is already
 // drained and closed here.

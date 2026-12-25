@@ -785,6 +785,21 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/LegacyMessage' }
         '404': { $ref: '#/components/responses/LegacyError' }
+  /api/metrics/catalog:
+    get:
+      tags: [metrics]
+      summary: Names, texts, units and rollups of all metrics from Flatline (admins)
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+          description: ETag of the version the client already has
+      responses:
+        '200': { $ref: '#/components/responses/Object' }
+        '304': { description: The client already has the current version }
+        '401': { $ref: '#/components/responses/Detail' }
+        '403': { $ref: '#/components/responses/Detail' }
+        '502': { $ref: '#/components/responses/Detail' }
   /api/metrics/history:
     post:
       tags: [metrics]

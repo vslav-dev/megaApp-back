@@ -100,7 +100,7 @@ type backupModule struct {
 
 type metricsModule struct {
 	service        *metrics.Service
-	historyHandler *metrics.HistoryHandler
+	handler        *metrics.Handler
 	realtime       *metrics.Realtime
 	poller         *metrics.Poller
 	processSampler *metrics.ProcessSampler
@@ -259,14 +259,14 @@ func buildBackupModule(db sqlite.WriteDB, cfg config.Config, logger *slog.Logger
 func buildMetricsModule(cfg config.Config, logger *slog.Logger, hub *ws.Hub, authService *auth.Service, clk clockplatform.Clock, runtime *jobs.Runtime) (metricsModule, error) {
 	service := metrics.NewService(cfg.MetricsServiceKey, clk, authService)
 	// Disabled (the test server): counters stay in memory and are never flushed, nothing is pushed
-	// to or polled from Flatline, and the history route is not registered.
+	// to or polled from Flatline, and the metrics routes are not registered.
 	if !cfg.MetricsEnabled {
 		return metricsModule{service: service}, nil
 	}
 	realtime := metrics.NewRealtime(hub)
 	hub.RegisterDisconnectHandler(realtime.Unsubscribe)
 	flatlineClient := metrics.NewFlatlineClient(cfg.FlatlineBaseURL, cfg.FlatlinePushTimeout)
-	historyClient := metrics.NewFlatlineClient(cfg.FlatlineBaseURL, cfg.HTTPWriteTimeout)
+	readClient := metrics.NewFlatlineClient(cfg.FlatlineBaseURL, cfg.HTTPWriteTimeout)
 
 	exporter, err := metrics.NewExporter(metrics.ExporterConfig{
 		Service:    cfg.MetricsServiceKey,
@@ -318,7 +318,7 @@ func buildMetricsModule(cfg config.Config, logger *slog.Logger, hub *ws.Hub, aut
 
 	return metricsModule{
 		service:        service,
-		historyHandler: metrics.NewHistoryHandler(service, historyClient),
+		handler:        metrics.NewHandler(service, readClient),
 		realtime:       realtime,
 		poller:         poller,
 		processSampler: processSampler,

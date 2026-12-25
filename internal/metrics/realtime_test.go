@@ -232,7 +232,7 @@ func TestHistoryHandlerForwardsScopeAndFloorsToFlatline(t *testing.T) {
 
 	service := NewService(MainServiceName, fixedMetricsClock{now: time.Now()}, authService)
 	router := chi.NewRouter()
-	RegisterRoutes(router, authService, NewHistoryHandler(service, NewFlatlineClient(flatlineServer.URL, time.Second)))
+	RegisterRoutes(router, authService, NewHandler(service, NewFlatlineClient(flatlineServer.URL, time.Second)))
 
 	req := newHistoryHTTPRequest(t, historyRequest{
 		MinuteSince: 60, HourSince: 3600, DaySince: 86400,
@@ -269,7 +269,7 @@ func TestHistoryHandlerRejectsMissingOrInvalidScope(t *testing.T) {
 
 	service := NewService(MainServiceName, fixedMetricsClock{now: time.Now()}, authService)
 	router := chi.NewRouter()
-	RegisterRoutes(router, authService, NewHistoryHandler(service, NewFlatlineClient("http://unused.invalid", time.Second)))
+	RegisterRoutes(router, authService, NewHandler(service, NewFlatlineClient("http://unused.invalid", time.Second)))
 
 	tests := []historyRequest{
 		{MinuteSince: 60, HourSince: 3600, DaySince: 86400, Scope: nil},
